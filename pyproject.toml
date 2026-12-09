@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "inr4d"
+version = "0.2.0"
+description = "Accelerated 4D cardiac cine-MRI: matrix theory, Meta-INR, and zero-label clinical biomarkers"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.24",
+    "scipy>=1.10",
+    "torch>=2.0",
+    "nibabel>=5.0",
+    "scikit-image>=0.21",
+    "matplotlib>=3.7",
+    "pillow>=9.5",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=7.0"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

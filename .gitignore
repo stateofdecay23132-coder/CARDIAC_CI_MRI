@@ -1,0 +1,36 @@
+__pycache__/
+*.pyc
+.venv/
+.ipynb_checkpoints/
+*.egg-info/
+runs/
+.DS_Store
+
+# data is never committed (ACDC terms of use)
+data/*
+!data/README.md
+*.nii
+*.nii.gz
+
+# weights: only the final field of each patient is kept (models/<patient>/field.pt, ~0.8 MB)
+*.pt
+*.pth
+*.ckpt
+!models/*/field.pt
+!models/meta/reptile_siren.pt
+!models/unet/cardiac_unet2d.pt
+
+# quick checks are not results
+results/*/experiments/quick*/
+results/*/final/quick*/
+results/*/quick_SUMMARY.md
+models/*/quick/
+
+# the dataset archive for the course submission (too large for git)
+submission/*.zip
+submission/dataset_tmp/
+
+# validity smoke test
+results/*/quick_validation/
+results/quick_multi_patient/
+results/meta_learning_quick/
