@@ -5,6 +5,7 @@ from inr4d.models.kplanes import KPlanesField
 from inr4d.models.lowrank_siren import LowRankSIREN, PeriodicTemporalBasis, SplineTemporalBasis
 from inr4d.models.motion_inr import DiffeomorphicMotionField
 from inr4d.models.multihead import MultiHeadCardiacField, train_multihead
+from inr4d.models.nnunet2d import NNUNet2DACDC, ensure_nnunet_acdc_2d_checkpoint, load_nnunet_acdc_2d, predict_slice_2dt_nnunet
 from inr4d.models.siren import SIREN, count_parameters
 from inr4d.models.temporal import NeuralField, TimeEncoding
 from inr4d.models.wire import WIRE, RealGaborLayer
@@ -81,6 +82,10 @@ __all__ = [
     "DiffeomorphicMotionField",
     "MultiHeadCardiacField",
     "train_multihead",
+    "NNUNet2DACDC",
+    "ensure_nnunet_acdc_2d_checkpoint",
+    "load_nnunet_acdc_2d",
+    "predict_slice_2dt_nnunet",
     "TimeEncoding",
     "NeuralField",
     "build_field",

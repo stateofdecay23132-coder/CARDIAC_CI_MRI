@@ -34,6 +34,21 @@ def _xml_text(root: ET.Element, tag_suffix: str, default: str = "") -> str:
     return default
 
 
+def _xml_space_xyz(root: ET.Element, space_tag: str, field_tag: str) -> tuple[float, float, float] | None:
+    """Parse (x, y, z) floats from ISMRMRD `<encodedSpace>` or `<reconSpace>`."""
+    for el in root.iter():
+        if el.tag.endswith(space_tag):
+            for ch in el:
+                if ch.tag.endswith(field_tag):
+                    vals = {}
+                    for g in ch:
+                        if g.text and g.text.strip():
+                            vals[g.tag.split("}")[-1]] = float(g.text.strip())
+                    if "x" in vals and "y" in vals:
+                        return (vals["x"], vals["y"], vals.get("z", 0.0))
+    return None
+
+
 def load_ocmr_h5(
     path: str,
     slice_idx: int = 0,
@@ -59,6 +74,8 @@ def load_ocmr_h5(
         vendor = _xml_text(root, "systemVendor", "Siemens")
         field_t = float(_xml_text(root, "systemFieldStrength_T", "0.0") or 0.0)
         rel_bw = float(_xml_text(root, "relativeReceiverNoiseBandwidth", "0.793") or 0.793)
+        enc_fov = _xml_space_xyz(root, "encodedSpace", "fieldOfView_mm")
+        rec_fov = _xml_space_xyz(root, "reconSpace", "fieldOfView_mm")
 
         dset = f["dataset"]["data"]
         heads = dset["head"]
@@ -136,6 +153,27 @@ def load_ocmr_h5(
     if noise_samples is not None and 0.1 < rel_bw < 1.5:
         noise_samples = (noise_samples * np.sqrt(rel_bw)).astype(np.complex64)
 
+    # Exact physical pixel spacing (dy_mm, dx_mm) of loaded [C, Ky, Kx, T]:
+    # By Fourier identity, N_ky contiguous samples spaced by dk_y = 1/FOV_y_enc span FOV_y_enc
+    # (dy = FOV_y_enc / N_ky), and cropping 2x readout oversampling preserves dx = FOV_x_enc / N_kx_raw.
+    n_ky_out, n_kx_out = int(k_out.shape[1]), int(k_out.shape[2])
+    n_kx_raw = int(raw_shape[2])
+    if enc_fov is not None and enc_fov[0] > 0 and enc_fov[1] > 0:
+        dx_mm = float(enc_fov[0]) / float(n_kx_raw)
+        dy_mm = float(enc_fov[1]) / float(n_ky_out)
+        fov_x_mm = dx_mm * n_kx_out
+        fov_y_mm = float(enc_fov[1])
+        slice_thick_mm = float(enc_fov[2]) if enc_fov[2] > 0 else (float(rec_fov[2]) if rec_fov else 8.0)
+    elif rec_fov is not None and rec_fov[0] > 0 and rec_fov[1] > 0:
+        dx_mm = float(rec_fov[0]) / float(n_kx_out)
+        dy_mm = float(rec_fov[1]) / float(n_ky_out)
+        fov_x_mm = float(rec_fov[0])
+        fov_y_mm = float(rec_fov[1])
+        slice_thick_mm = float(rec_fov[2]) if rec_fov[2] > 0 else 8.0
+    else:
+        dy_mm, dx_mm = 1.8, 1.8
+        fov_y_mm, fov_x_mm, slice_thick_mm = dy_mm * n_ky_out, dx_mm * n_kx_out, 8.0
+
     return OCMRSlice(
         kspace=k_out,
         noise_samples=noise_samples,
@@ -150,5 +188,9 @@ def load_ocmr_h5(
             "avg_factor": avg_factor,
             "rel_noise_bw": rel_bw,
             "has_noise_prescan": noise_samples is not None,
+            "fov_y_mm": round(fov_y_mm, 3),
+            "fov_x_mm": round(fov_x_mm, 3),
+            "slice_thickness_mm": round(slice_thick_mm, 3),
+            "spacing_yx_mm": (round(dy_mm, 5), round(dx_mm, 5)),
         },
     )
