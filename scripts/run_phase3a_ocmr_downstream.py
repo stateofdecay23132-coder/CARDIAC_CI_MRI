@@ -29,13 +29,13 @@ Metrics (quantifying reconstruction-induced clinical drift vs. frozen `nnU-Net(F
 from __future__ import annotations
 
 import argparse
-import concurrent.futures
 import gc
 import json
 import math
 import multiprocessing as mp
 import os
 import time
+import traceback
 from typing import Any
 
 import matplotlib
@@ -592,6 +592,9 @@ def _process_one_scan(task: dict) -> tuple[dict, dict | None]:
             "r_eff": round(float(r_eff), 3),
             "methods": run_methods,
         }
+        del k_under, smaps_est, imgs_gt_r, gt_rss_r
+        if dev.type == "cuda":
+            torch.cuda.empty_cache()
 
     del model, sl, k_full_w, imgs_gt_full, gt_rss, gt_pred, gt_probs
     if dev.type == "cuda":
@@ -605,6 +608,23 @@ def _process_one_scan(task: dict) -> tuple[dict, dict | None]:
             pass
 
     return rec, visual_bundle
+
+
+def _gpu_shard_worker(gpu_id: int, tasks: list[dict], out_q: mp.Queue) -> None:
+    """Dedicated single-GPU worker pinned strictly to `cuda:{gpu_id}` (zero cross-GPU context leakage)."""
+    os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
+    torch.cuda.set_device(gpu_id)
+    dev_str = f"cuda:{gpu_id}"
+    for t in tasks:
+        t_local = dict(t)
+        t_local["device"] = dev_str
+        try:
+            rec, vb = _process_one_scan(t_local)
+            out_q.put(("ok", rec, vb))
+        except Exception:
+            out_q.put(("err", t["item"]["file"], traceback.format_exc()))
+            break
+    out_q.put(("done", gpu_id, None))
 
 
 def _auroc_binary(scores: np.ndarray, labels: np.ndarray) -> float:
@@ -1149,14 +1169,34 @@ def main():
             flush=True,
         )
 
-    if workers > 1 and len(pending_tasks) > 1:
+    if workers > 1 and n_gpus >= 2 and len(pending_tasks) > 1:
         ctx = mp.get_context("spawn")
-        with concurrent.futures.ProcessPoolExecutor(max_workers=workers, mp_context=ctx) as ex:
-            fut_map = {ex.submit(_process_one_scan, t): t["item"]["file"] for t in pending_tasks}
-            for fut in concurrent.futures.as_completed(fut_map):
-                fn = fut_map[fut]
-                rec, vb = fut.result()
-                _log_done(rec, vb, len(completed_by_file) + (0 if fn in completed_by_file else 1))
+        out_q = ctx.Queue()
+        n_w = min(workers, n_gpus)
+        shards = [pending_tasks[w::n_w] for w in range(n_w)]
+        procs = []
+        for gpu_id, shard in enumerate(shards):
+            if not shard:
+                continue
+            pr = ctx.Process(target=_gpu_shard_worker, args=(gpu_id, shard, out_q))
+            pr.start()
+            procs.append(pr)
+        active = len(procs)
+        err_msg = None
+        while active > 0:
+            status, payload, extra = out_q.get()
+            if status == "ok":
+                rec, vb = payload, extra
+                _log_done(rec, vb, len(completed_by_file) + (0 if rec["file"] in completed_by_file else 1))
+            elif status == "err":
+                err_msg = f"Worker failed on {payload}:\n{extra}"
+                print(err_msg, flush=True)
+            elif status == "done":
+                active -= 1
+        for pr in procs:
+            pr.join()
+        if err_msg is not None:
+            raise RuntimeError(err_msg)
     else:
         for t in pending_tasks:
             rec, vb = _process_one_scan(t)

@@ -342,31 +342,39 @@ class MultiCoilKTOperator:
         Measures spatial noise amplification of the regularised SENSE operator
         (A^H A + gamma_ratio * I)^{-1} A^H w on i.i.d. unit complex Gaussian k-space probes,
         normalised to unit RMS across the FOV so it preserves global VAMP noise precision.
+        Evaluates probes sequentially to keep peak GPU VRAM < 1 GB even on 34-coil 3T scans.
         """
         dev = self.smaps.device
         gen = torch.Generator(device="cpu").manual_seed(seed)
-        # Generate unit complex Gaussian probes in k-space [n_probes, C, H, W, T] (or slice-averaged over T)
-        wr = torch.randn((n_probes, self.C, self.H, self.W, self.T), generator=gen).to(dev)
-        wi = torch.randn((n_probes, self.C, self.H, self.W, self.T), generator=gen).to(dev)
-        w = torch.complex(wr, wi) / math.sqrt(2.0)
-        rhs = self.adjoint(w)                                  # [n_probes, H, W, T]
+        var_hw = torch.zeros((self.H, self.W), dtype=torch.float32, device=dev)
 
-        # Solve (A^H A + gamma_ratio * I) z = rhs via batched CG
-        z = torch.zeros_like(rhs)
-        r = rhs.clone()
-        p = r.clone()
-        rs_old = (r.real ** 2 + r.imag ** 2).sum(dim=(-3, -2, -1), keepdim=True)
-        for _ in range(cg_iters):
-            Ap = self.normal(p) + gamma_ratio * p
-            pAp = (p.real * Ap.real + p.imag * Ap.imag).sum(dim=(-3, -2, -1), keepdim=True).clamp(min=1e-24)
-            alpha = rs_old / pAp
-            z = z + alpha * p
-            r = r - alpha * Ap
-            rs_new = (r.real ** 2 + r.imag ** 2).sum(dim=(-3, -2, -1), keepdim=True)
-            p = r + (rs_new / rs_old.clamp(min=1e-24)) * p
-            rs_old = rs_new
+        for _ in range(n_probes):
+            wr = torch.randn((self.C, self.H, self.W, self.T), generator=gen).to(dev)
+            wi = torch.randn((self.C, self.H, self.W, self.T), generator=gen).to(dev)
+            w = torch.complex(wr, wi) / math.sqrt(2.0)
+            del wr, wi
+            rhs = self.adjoint(w)  # [H, W, T]
+            del w
 
-        var_hw = (z.real ** 2 + z.imag ** 2).mean(dim=(0, -1))  # [H, W]
+            # Solve (A^H A + gamma_ratio * I) z = rhs via CG
+            z = torch.zeros_like(rhs)
+            r = rhs.clone()
+            p = r.clone()
+            rs_old = (r.real ** 2 + r.imag ** 2).sum().clamp(min=1e-24)
+            for _ in range(cg_iters):
+                Ap = self.normal(p) + gamma_ratio * p
+                pAp = (p.real * Ap.real + p.imag * Ap.imag).sum().clamp(min=1e-24)
+                alpha = rs_old / pAp
+                z = z + alpha * p
+                r = r - alpha * Ap
+                rs_new = (r.real ** 2 + r.imag ** 2).sum().clamp(min=1e-24)
+                p = r + (rs_new / rs_old) * p
+                rs_old = rs_new
+
+            var_hw = var_hw + (z.real ** 2 + z.imag ** 2).mean(dim=-1)
+            del rhs, z, r, p
+
+        var_hw = var_hw / float(max(n_probes, 1))
         g = torch.sqrt(var_hw.clamp(min=1e-12))
         # Smooth gently with 5x5 box filter and normalise to unit RMS
         g = F.avg_pool2d(g[None, None], 5, stride=1, padding=2).squeeze(0).squeeze(0)
