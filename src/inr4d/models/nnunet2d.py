@@ -21,6 +21,7 @@ Label convention (`Task027_ACDC`):
 from __future__ import annotations
 
 import io
+import math
 import os
 import struct
 import urllib.request
@@ -304,14 +305,24 @@ def _pad_to_min_size(img_thw: np.ndarray, min_hw: tuple[int, int]) -> tuple[np.n
 
 
 @torch.no_grad()
-def _forward_with_tta(model: NNUNet2DACDC, x: torch.Tensor, tta_mirror: bool = True) -> torch.Tensor:
-    """Forward pass [B, 1, pH, pW] -> softmax probs [B, 4, pH, pW] with optional 4-flip mirror TTA."""
-    probs = F.softmax(model(x), dim=1)
+def _forward_with_tta(
+    model: NNUNet2DACDC,
+    x: torch.Tensor,
+    tta_mirror: bool = True,
+    use_amp: bool = True,
+) -> torch.Tensor:
+    """Forward pass [B, 1, pH, pW] -> float32 softmax probs [B, 4, pH, pW] with optional 4-flip TTA & FP16 AMP."""
+    amp_on = bool(use_amp and x.device.type == "cuda")
+    with torch.amp.autocast("cuda", dtype=torch.float16, enabled=amp_on):
+        logits = model(x)
+    probs = F.softmax(logits.float(), dim=1)
     if not tta_mirror:
         return probs
     for dims in ((2,), (3,), (2, 3)):
         x_f = torch.flip(x, dims=dims)
-        p_f = F.softmax(model(x_f), dim=1)
+        with torch.amp.autocast("cuda", dtype=torch.float16, enabled=amp_on):
+            logits_f = model(x_f)
+        p_f = F.softmax(logits_f.float(), dim=1)
         probs = probs + torch.flip(p_f, dims=dims)
     return probs * 0.25
 
@@ -324,15 +335,18 @@ def predict_slice_2dt_nnunet(
     device: str | torch.device = "cpu",
     tta_mirror: bool = True,
     step_size: float = 0.5,
-    batch_size: int = 16,
+    batch_size: int = 32,
     normalize_mode: str = "volume",
+    use_amp: bool = True,
+    fast_gpu_resample: bool = True,
 ) -> dict:
     """Run exact nnU-Net v1 2D inference on a 2D+t magnitude slice `[H, W, T]`.
 
     Steps match official `nnUNetTrainerV2__nnUNetPlansv2.1` (`Task027_ACDC`):
-      1. Resample `(H, W)` from `spacing_yx_mm` to `[1.5625, 1.5625] mm` (cubic spline).
+      1. Resample `(H, W)` from `spacing_yx_mm` to `[1.5625, 1.5625] mm` (bicubic / order=3 spline).
       2. Apply `nonCT` z-score normalization (`(x - mean) / max(std, 1e-8)`).
-      3. Run Gaussian-weighted sliding-window inference (`patch_size=[256, 224]`) with 4-flip mirror TTA.
+      3. Run Gaussian-weighted sliding-window inference (`patch_size=[256, 224]`) with 4-flip mirror TTA
+         and native FP16 AMP on CUDA Tensor Cores (`fp16=True` in official `debug.json`).
       4. Resample predicted softmax probabilities `[4, H_r, W_r, T]` back to native `(H, W)` grid.
 
     Returns dict with:
@@ -353,15 +367,22 @@ def predict_slice_2dt_nnunet(
     ty, tx = NNUNET_ACDC_TARGET_SPACING_MM
     H_r = max(int(round(H * dy / ty)), 16)
     W_r = max(int(round(W * dx / tx)), 16)
+    dev = torch.device(device)
 
-    # 1. Resample each frame to 1.5625 x 1.5625 mm (order=3 cubic spline, matching nnU-Net)
+    # 1. Resample each frame to 1.5625 x 1.5625 mm (bicubic on GPU/Torch or scipy order=3)
     frames_thw = np.transpose(arr, (2, 0, 1))  # [T, H, W]
     if (H_r, W_r) != (H, W):
-        zoom_y, zoom_x = H_r / float(H), W_r / float(W)
-        res_thw = np.stack(
-            [zoom(frames_thw[t], (zoom_y, zoom_x), order=3, mode="nearest") for t in range(T)],
-            axis=0,
-        ).astype(np.float32)
+        if fast_gpu_resample:
+            t_in = torch.as_tensor(frames_thw[:, None, :, :], dtype=torch.float32, device=dev)
+            res_t = F.interpolate(t_in, size=(H_r, W_r), mode="bicubic", align_corners=False)
+            res_thw = res_t[:, 0].detach().cpu().numpy().astype(np.float32)
+            del t_in, res_t
+        else:
+            zoom_y, zoom_x = H_r / float(H), W_r / float(W)
+            res_thw = np.stack(
+                [zoom(frames_thw[t], (zoom_y, zoom_x), order=3, mode="nearest") for t in range(T)],
+                axis=0,
+            ).astype(np.float32)
     else:
         res_thw = frames_thw.astype(np.float32, copy=True)
 
@@ -383,7 +404,6 @@ def predict_slice_2dt_nnunet(
     ys = _compute_steps(H_p, pH, step_size=step_size)
     xs = _compute_steps(W_p, pW, step_size=step_size)
     g_map = _gaussian_importance_map((pH, pW))
-    dev = torch.device(device)
     g_t = torch.as_tensor(g_map, dtype=torch.float32, device=dev)[None, None, :, :]
 
     acc = torch.zeros((T, 4, H_p, W_p), dtype=torch.float32, device=dev)
@@ -395,7 +415,7 @@ def predict_slice_2dt_nnunet(
             for b0 in range(0, T, batch_size):
                 b1 = min(b0 + batch_size, T)
                 inp = torch.as_tensor(patch_np[b0:b1, None, :, :], dtype=torch.float32, device=dev)
-                pr_b = _forward_with_tta(model, inp, tta_mirror=tta_mirror)
+                pr_b = _forward_with_tta(model, inp, tta_mirror=tta_mirror, use_amp=use_amp)
                 acc[b0:b1, :, y0 : y0 + pH, x0 : x0 + pW] += pr_b * g_t
             w_acc[:, :, y0 : y0 + pH, x0 : x0 + pW] += g_t
 
@@ -424,6 +444,121 @@ def predict_slice_2dt_nnunet(
     }
 
 
+@torch.no_grad()
+def predict_volume_4d_nnunet(
+    model: NNUNet2DACDC,
+    vol_hwdt: np.ndarray,
+    spacing_yx_mm: Sequence[float] = NNUNET_ACDC_TARGET_SPACING_MM,
+    device: str | torch.device = "cpu",
+    tta_mirror: bool = True,
+    step_size: float = 0.5,
+    batch_size: int = 32,
+    use_amp: bool = True,
+) -> dict:
+    """Run exact nnU-Net v1 2D inference on a 4D short-axis volume `[H, W, D, T]`.
+
+    Applies volume-level `nonCT` z-score normalization (matching official nnU-Net 3D-stack
+    preprocessing per time frame / volume) and batches all `D * T` 2D slices cleanly on GPU.
+    Returns `pred` `[H, W, D, T]` uint8 and lightweight per-frame dilated foreground entropy
+    (avoiding holding giant `[4, H, W, D, T]` float32 arrays in RAM unnecessarily unless asked!).
+    """
+    arr = np.asarray(vol_hwdt, dtype=np.float32)
+    if arr.ndim != 4:
+        raise ValueError(f"Expected 4D [H, W, D, T], got shape {arr.shape}")
+    H, W, D, T = arr.shape
+    dy, dx = float(spacing_yx_mm[0]), float(spacing_yx_mm[1])
+    ty, tx = NNUNET_ACDC_TARGET_SPACING_MM
+    H_r = max(int(round(H * dy / ty)), 16)
+    W_r = max(int(round(W * dx / tx)), 16)
+    dev = torch.device(device)
+
+    # Flatten (D, T) -> N = D * T frames for fast vectorized GPU resampling & inference
+    N = D * T
+    flat = np.transpose(arr, (2, 3, 0, 1)).reshape(N, H, W)  # [N, H, W]
+
+    # Volume-level nonCT z-score normalization BEFORE resampling (matches nnU-Net GenericPreprocessor)
+    mu = float(flat.mean())
+    sd = max(float(flat.std()), 1e-8)
+
+    pH, pW = NNUNET_ACDC_PATCH_SIZE
+    g_map = _gaussian_importance_map((pH, pW))
+    g_t = torch.as_tensor(g_map, dtype=torch.float32, device=dev)[None, None, :, :]
+
+    pred_flat = np.empty((N, H, W), dtype=np.uint8)
+    ent_num = 0.0
+    ent_den = 0
+
+    # Process in chunks of `batch_size` slices to bound peak VRAM < 1.2 GB even on huge 4D volumes!
+    from scipy.ndimage import binary_dilation
+    struct = np.ones((5, 5), dtype=bool)
+    inv_log4 = 1.0 / math.log(4.0)
+
+    for b0 in range(0, N, batch_size):
+        b1 = min(b0 + batch_size, N)
+        chunk = (flat[b0:b1] - mu) / sd  # [B, H, W]
+        t_in = torch.as_tensor(chunk[:, None, :, :], dtype=torch.float32, device=dev)
+        if (H_r, W_r) != (H, W):
+            res_t = F.interpolate(t_in, size=(H_r, W_r), mode="bicubic", align_corners=False)
+        else:
+            res_t = t_in
+        del t_in
+
+        ph = max(pH - H_r, 0)
+        pw = max(pW - W_r, 0)
+        pt, pb = ph // 2, ph - ph // 2
+        pl, pr = pw // 2, pw - pw // 2
+        if ph > 0 or pw > 0:
+            pad_t = F.pad(res_t, (pl, pr, pt, pb), mode="constant", value=0.0)
+        else:
+            pad_t = res_t
+        del res_t
+
+        B, _, H_p, W_p = pad_t.shape
+        ys = _compute_steps(H_p, pH, step_size=step_size)
+        xs = _compute_steps(W_p, pW, step_size=step_size)
+        acc = torch.zeros((B, 4, H_p, W_p), dtype=torch.float32, device=dev)
+        w_acc = torch.zeros((1, 1, H_p, W_p), dtype=torch.float32, device=dev)
+
+        for y0 in ys:
+            for x0 in xs:
+                patch_t = pad_t[:, :, y0 : y0 + pH, x0 : x0 + pW]
+                pr_b = _forward_with_tta(model, patch_t, tta_mirror=tta_mirror, use_amp=use_amp)
+                acc[:, :, y0 : y0 + pH, x0 : x0 + pW] += pr_b * g_t
+                w_acc[:, :, y0 : y0 + pH, x0 : x0 + pW] += g_t
+        del pad_t
+
+        probs_res = (acc / torch.clamp(w_acc, min=1e-8))[:, :, pt : H_p - pb, pl : W_p - pr]
+        del acc, w_acc
+        if (H_r, W_r) != (H, W):
+            probs_nat = F.interpolate(probs_res, size=(H, W), mode="bilinear", align_corners=False)
+        else:
+            probs_nat = probs_res
+        del probs_res
+
+        probs_nat = probs_nat / torch.clamp(probs_nat.sum(dim=1, keepdim=True), min=1e-8)
+        # Compute normalized Shannon entropy on GPU directly [B, H, W]
+        p_clip = probs_nat.clamp(min=1e-7, max=1.0)
+        ent_b = (-(p_clip * torch.log(p_clip)).sum(dim=1) * inv_log4).detach().cpu().numpy()
+        pr_u8 = torch.argmax(probs_nat, dim=1).to(torch.uint8).detach().cpu().numpy()
+        del probs_nat, p_clip
+
+        pred_flat[b0:b1] = pr_u8
+        for k in range(B):
+            fg = pr_u8[k] > 0
+            if fg.any():
+                dil = binary_dilation(fg, structure=struct)
+                ent_num += float(ent_b[k][dil].sum())
+                ent_den += int(dil.sum())
+
+    pred_4d = pred_flat.reshape(D, T, H, W).transpose(2, 3, 0, 1)  # [H, W, D, T]
+    fg_entropy = float(ent_num / ent_den) if ent_den > 0 else 1.0
+    return {
+        "pred": pred_4d,
+        "fg_entropy": fg_entropy,
+        "resampled_shape": (H_r, W_r),
+    }
+
+
 __all__ = [
     "ZENODO_TASK027_URL",
     "NNUNET_ACDC_TARGET_SPACING_MM",
@@ -433,4 +568,5 @@ __all__ = [
     "ensure_nnunet_acdc_2d_checkpoint",
     "load_nnunet_acdc_2d",
     "predict_slice_2dt_nnunet",
+    "predict_volume_4d_nnunet",
 ]

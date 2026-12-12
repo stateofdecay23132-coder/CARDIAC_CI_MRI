@@ -15,6 +15,15 @@ from inr4d.clinical.diagnosis import (
     biomarkers_to_vector,
     leave_one_patient_out_cv,
 )
+from inr4d.clinical.qc_audit import (
+    compute_auprc,
+    compute_ece,
+    delong_paired_test,
+    delong_roc_ci,
+    evaluate_single_signal_qc,
+    nested_cv_qc_audit,
+    operating_point_metrics,
+)
 
 __all__ = [
     "AHA16_NAMES",
@@ -29,4 +38,11 @@ __all__ = [
     "biomarkers_to_vector",
     "CardiacDiagnosisClassifier",
     "leave_one_patient_out_cv",
+    "delong_roc_ci",
+    "delong_paired_test",
+    "compute_auprc",
+    "operating_point_metrics",
+    "compute_ece",
+    "nested_cv_qc_audit",
+    "evaluate_single_signal_qc",
 ]

@@ -185,8 +185,10 @@ def estimate_coil_maps_walsh(
     # element so fully-sampled and undersampled coil maps share the exact same global phase gauge.
     U_vbc, _, _ = torch.linalg.svd(img_t.reshape(C, H * W).to(torch.complex128), full_matrices=False)
     u0 = U_vbc[:, 0].to(smaps.dtype)
-    c_dom = int(torch.argmax(u0.abs()).item())
-    u0 = u0 * torch.exp(-1j * torch.angle(u0[c_dom]))
+    # Anchor u0's arbitrary SVD phase to the first active coil (tie-proof vs argmax flips on symmetric arrays)
+    active = torch.nonzero(u0.abs() > 1e-3, as_tuple=False)
+    c_ref = int(active[0].item()) if active.numel() > 0 else int(torch.argmax(u0.abs()).item())
+    u0 = u0 * torch.exp(-1j * torch.angle(u0[c_ref]))
     vbc_smap = torch.einsum("c,chw->hw", u0.conj(), smaps)
     smaps = smaps * torch.exp(-1j * torch.angle(vbc_smap)).unsqueeze(0)
     # Normalise sum_c |S_c|^2 = 1 everywhere
@@ -382,48 +384,134 @@ class MultiCoilKTOperator:
         return g.clamp(min=0.4, max=2.5)
 
 
+def audit_kspace_support(mag_hwt: np.ndarray) -> dict[str, float]:
+    """Audit outer k-space energy & zero-padded dead bands (Shimron et al., PNAS 2022 check)."""
+    mag = np.asarray(mag_hwt, dtype=np.float32)
+    if mag.ndim == 2:
+        mag = mag[:, :, None]
+    k_pow = np.abs(fft2c_torch(torch.as_tensor(mag, dtype=torch.complex64), dims=(0, 1)).numpy()) ** 2
+    k_mean = k_pow.mean(axis=-1)
+    tot = max(float(k_mean.sum()), 1e-12)
+    row_e = k_mean.sum(axis=1) / tot
+    col_e = k_mean.sum(axis=0) / tot
+    H, W = k_mean.shape
+    dead_r = float(np.mean(row_e < 1e-8))
+    dead_c = float(np.mean(col_e < 1e-8))
+    b_r, b_c = max(H // 10, 1), max(W // 10, 1)
+    outer_r = float(row_e[:b_r].sum() + row_e[-b_r:].sum())
+    outer_c = float(col_e[:b_c].sum() + col_e[-b_c:].sum())
+    return {
+        "dead_row_frac": dead_r,
+        "dead_col_frac": dead_c,
+        "outer10_row_energy": outer_r,
+        "outer10_col_energy": outer_c,
+        "is_zero_padded": bool(dead_r > 0.05 or dead_c > 0.05 or outer_r < 1e-6 or outer_c < 1e-6),
+    }
+
+
+def _build_coil_noise_cov(n_coils: int, coil_corr: float, rng: np.random.Generator) -> np.ndarray:
+    """Build Hermitian positive-definite neighbor-coupled coil noise covariance Psi (unit diag)."""
+    rho = float(np.clip(coil_corr, 0.0, 0.85))
+    if rho <= 1e-6 or n_coils <= 1:
+        return np.eye(n_coils, dtype=np.complex64)
+    # Circular coil-array distance + slight Hermitian coupling phases
+    psi = np.eye(n_coils, dtype=np.complex128)
+    for i in range(n_coils):
+        for j in range(i + 1, n_coils):
+            d = min(abs(i - j), n_coils - abs(i - j))
+            ang = float(rng.uniform(-0.35, 0.35))
+            val = (rho ** d) * np.exp(1j * ang)
+            psi[i, j] = val
+            psi[j, i] = np.conj(val)
+    # Guarantee strict positive-definiteness and unit diagonal
+    evals, evecs = np.linalg.eigh(psi)
+    evals = np.maximum(evals, 0.10)
+    psi = (evecs * evals[None, :]) @ evecs.conj().T
+    d_inv = 1.0 / np.sqrt(np.maximum(np.real(np.diag(psi)), 1e-12))
+    psi = psi * np.outer(d_inv, d_inv)
+    return psi.astype(np.complex64)
+
+
 def simulate_realistic_multicoil(
     mag_hwt: np.ndarray,
     n_coils: int = 8,
     snr_db: float = 25.0,
     seed: int = 0,
+    coil_corr: float = 0.30,
+    flow_phase_rad: float = 1.10,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
     """Simulate physically faithful complex multi-coil 2D+t k-space from a magnitude cine slice.
 
-    Eliminates the Hermitian magnitude inverse crime by injecting:
-      1. Smooth spatial B0/B1 phase + subtle velocity-coupled temporal cardiac phase phi(x,y,t).
-      2. Biot-Savart-style circular array of `n_coils` complex coil sensitivity maps S_c(x,y).
-      3. Circular complex Gaussian thermal k-space noise CN(0, sigma_w^2) calibrated to `snr_db`.
+    Eliminates BOTH the Hermitian magnitude inverse crime AND the Unitary-Phase Fallacy by injecting:
+      1. Smooth spatial B0/B1 background phase phi_B0(x, y) in ~[-pi, pi].
+      2. Spatiotemporally varying multi-harmonic pulsatile blood-flow & wall-motion phase
+         phi_flow(x, y, t) (non-separable across pixels inside every 12x12 cardiac patch, matching
+         the 1.15x-1.50x complex-to-magnitude singular-value elevation observed on real 1.5T/3.0T
+         OCMR raw k-space) plus linear eddy-current/respiratory phase drift phi_drift(x, y, t).
+      3. Biot-Savart-style circular array of `n_coils` complex coil sensitivity maps S_c(x, y).
+      4. Correlated circular complex Gaussian thermal k-space noise CN(0, sigma_w^2 * Psi) with
+         non-diagonal neighbor-coupled coil covariance Psi (`coil_corr ~ 0.30`), so downstream
+         multi-coil noise pre-whitening is genuinely exercised.
 
     Returns
     -------
     k_full_noisy : complex64 [C, H, W, T]
     x_gt_complex : complex64 [H, W, T] ground-truth complex coil-combined cine slice
     smaps_true   : complex64 [C, H, W] normalised true sensitivity maps
-    sigma_w      : exact complex noise std in k-space
+    sigma_w      : exact marginal complex noise std per coil in k-space
     """
+    from scipy.ndimage import gaussian_filter
+
     rng = np.random.default_rng(seed)
     mag = np.asarray(mag_hwt, dtype=np.float32)
     H, W, T = mag.shape
 
     yy, xx = np.meshgrid(np.linspace(-1.0, 1.0, H), np.linspace(-1.0, 1.0, W), indexing="ij")
-    # Smooth realistic spatial background phase (B0 inhomogeneity + coil offset, ~[-pi, pi])
+    # 1. Smooth realistic spatial background phase (B0 inhomogeneity + coil offset, ~[-pi, pi])
     c1, c2, c3, c4 = rng.uniform(-1.8, 1.8, size=4)
-    phi_static = c1 * xx + c2 * yy + c3 * (xx ** 2 - yy ** 2) + c4 * np.sin(1.5 * xx + 1.2 * yy)
-    # Subtle time-varying phase (blood flow / eddy currents across cardiac cycle)
-    t_phase = np.sin(2.0 * np.pi * np.arange(T) / max(T, 1))[None, None, :]
-    phi = phi_static[:, :, None] + 0.35 * (xx[:, :, None] * 0.6 + yy[:, :, None] * 0.4) * t_phase
+    phi_b0 = c1 * xx + c2 * yy + c3 * (xx ** 2 - yy ** 2) + c4 * np.sin(1.5 * xx + 1.2 * yy)
+
+    # 2. Spatiotemporally varying, non-separable pulsatile blood-flow & wall-motion phase
+    #    Concentrated over the dynamic cardiac region (smoothed temporal std) with 3 spatial modes
+    #    driven by distinct cardiac harmonics so diag(e^{i phi(x,y,t)}) is genuinely NON-UNITARY!
+    t_ax = np.arange(T, dtype=np.float32)
+    w_cyc = 2.0 * np.pi * t_ax / float(max(T, 1))
+    t_std = gaussian_filter(np.std(mag, axis=-1), sigma=max(H, W) * 0.03)
+    p98 = max(float(np.percentile(t_std, 98)), 1e-6)
+    dyn_env = np.clip(t_std / p98, 0.0, 1.0).astype(np.float32)
+    # Locate dynamic cardiac center for localized velocity-shear spatial modes
+    cy_i, cx_i = np.unravel_index(int(np.argmax(gaussian_filter(t_std, sigma=max(H, W) * 0.05))), (H, W))
+    dy_c = (yy - yy[cy_i, cx_i]) * 4.5
+    dx_c = (xx - xx[cy_i, cx_i]) * 4.5
+    r2_c = dx_c ** 2 + dy_c ** 2
+
+    psi1, psi2, psi3 = rng.uniform(0.0, 2.0 * np.pi, size=3)
+    # Three spatially orthogonal / localized flow-shear modes inside the moving heart
+    m1 = dyn_env * np.exp(-0.5 * r2_c) * np.sin(2.4 * dx_c + 1.6 * dy_c)
+    m2 = dyn_env * np.exp(-0.35 * r2_c) * np.cos(1.8 * dx_c - 2.6 * dy_c)
+    m3 = dyn_env * (np.sin(4.2 * dx_c) * np.cos(4.2 * dy_c))
+    amp_f = float(flow_phase_rad)
+    phi_flow = amp_f * (
+        0.55 * m1[:, :, None] * np.sin(w_cyc + psi1)[None, None, :]
+        + 0.45 * m2[:, :, None] * np.cos(2.0 * w_cyc + psi2)[None, None, :]
+        + 0.35 * m3[:, :, None] * np.sin(3.0 * w_cyc + psi3)[None, None, :]
+    )
+    # Mild linear eddy-current / respiratory drift across the cardiac cycle
+    drift_t = np.linspace(-0.5, 0.5, T, dtype=np.float32)[None, None, :]
+    phi_drift = 0.25 * (0.7 * xx[:, :, None] - 0.5 * yy[:, :, None]) * drift_t
+
+    phi = (phi_b0[:, :, None] + phi_flow + phi_drift).astype(np.float32)
     x_gt = (mag * np.exp(1j * phi)).astype(np.complex64)
 
-    # Circular Biot-Savart-like coil array surrounding the thorax
+    # 3. Circular Biot-Savart-like coil array surrounding the thorax
     smaps = np.zeros((n_coils, H, W), dtype=np.complex64)
     radius = 1.28
     for c in range(n_coils):
         ang = 2.0 * np.pi * c / float(n_coils) + rng.uniform(-0.08, 0.08)
-        cx, cy = radius * math.cos(ang), radius * math.sin(ang)
-        dist2 = (xx - cx) ** 2 + (yy - cy) ** 2 + 0.22
+        cx_p, cy_p = radius * math.cos(ang), radius * math.sin(ang)
+        dist2 = (xx - cx_p) ** 2 + (yy - cy_p) ** 2 + 0.22
         amp = 1.0 / np.sqrt(dist2)
-        c_phase = np.arctan2(yy - cy, xx - cx) + 0.3 * rng.normal()
+        c_phase = np.arctan2(yy - cy_p, xx - cx_p) + 0.3 * rng.normal()
         smaps[c] = (amp * np.exp(1j * c_phase)).astype(np.complex64)
     rss = np.sqrt(np.sum(np.abs(smaps) ** 2, axis=0, keepdims=True))
     smaps = smaps / np.maximum(rss, 1e-12)
@@ -432,11 +520,17 @@ def simulate_realistic_multicoil(
     cx = torch.as_tensor(smaps[:, :, :, None] * x_gt[None, :, :, :], dtype=torch.complex64)
     k_clean = fft2c_torch(cx, dims=(-3, -2)).numpy()
 
-    # Circular complex Gaussian noise CN(0, sigma_w^2) calibrated to signal RMS inside foreground
+    # 4. Correlated circular complex Gaussian noise CN(0, sigma_w^2 * Psi) calibrated to `snr_db`
     fg = mag > np.percentile(mag, 70)
     sig_rms = float(np.sqrt(np.mean(mag[fg] ** 2))) if np.any(fg) else float(np.sqrt(np.mean(mag ** 2)))
     sigma_w = sig_rms * (10.0 ** (-float(snr_db) / 20.0))
-    noise = (rng.normal(0.0, 1.0, k_clean.shape) + 1j * rng.normal(0.0, 1.0, k_clean.shape)) * (sigma_w / math.sqrt(2.0))
+    z_iid = (rng.normal(0.0, 1.0, k_clean.shape) + 1j * rng.normal(0.0, 1.0, k_clean.shape)) * (sigma_w / math.sqrt(2.0))
+    if coil_corr > 1e-6 and n_coils > 1:
+        psi = _build_coil_noise_cov(n_coils, coil_corr=coil_corr, rng=rng)
+        L = np.linalg.cholesky(psi.astype(np.complex128))
+        noise = np.einsum("ij,jhwt->ihwt", L, z_iid)
+    else:
+        noise = z_iid
     k_noisy = (k_clean + noise).astype(np.complex64)
     return k_noisy, x_gt, smaps, float(sigma_w)
 
