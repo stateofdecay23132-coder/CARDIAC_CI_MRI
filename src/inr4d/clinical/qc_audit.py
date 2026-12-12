@@ -91,7 +91,7 @@ def delong_paired_test(scores_a: np.ndarray, scores_b: np.ndarray, labels: np.nd
 
 
 def compute_auprc(scores: np.ndarray, labels: np.ndarray) -> float:
-    """Exact step-wise Average Precision (AUPRC)."""
+    """Exact tie-safe step-wise Average Precision (AUPRC, matching sklearn)."""
     s = np.asarray(scores, dtype=np.float64)
     y = np.asarray(labels, dtype=bool)
     ok = np.isfinite(s)
@@ -100,10 +100,16 @@ def compute_auprc(scores: np.ndarray, labels: np.ndarray) -> float:
     if n_pos == 0 or len(y) == 0:
         return float("nan")
     order = np.argsort(-s, kind="mergesort")
+    s_sorted = s[order]
     y_sorted = y[order]
-    tp = np.cumsum(y_sorted, dtype=np.float64)
-    prec = tp / np.arange(1, len(y_sorted) + 1, dtype=np.float64)
-    return float(np.sum(prec[y_sorted]) / float(n_pos))
+    # Group tied scores so AUPRC is strictly invariant to input row order on ties
+    distinct_idx = np.where(np.diff(s_sorted))[0]
+    thr_idx = np.r_[distinct_idx, y_sorted.size - 1]
+    tps = np.cumsum(y_sorted, dtype=np.float64)[thr_idx]
+    prec = tps / (thr_idx + 1).astype(np.float64)
+    rec = tps / float(n_pos)
+    rec_prev = np.r_[0.0, rec[:-1]]
+    return float(np.sum((rec - rec_prev) * prec))
 
 
 def operating_point_metrics(scores: np.ndarray, labels: np.ndarray, target_spec: float = 0.95) -> dict[str, float]:

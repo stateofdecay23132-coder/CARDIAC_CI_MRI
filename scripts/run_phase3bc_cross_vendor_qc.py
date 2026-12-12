@@ -336,6 +336,14 @@ def _rss_from_xhat(x_hat: np.ndarray, smaps: np.ndarray) -> np.ndarray:
     return (np.abs(x_hat).astype(np.float32) * coil_rss_scale[:, :, None]).astype(np.float32)
 
 
+def _whitening_inv_gain(W_mat: np.ndarray) -> float:
+    """Scalar inverse gain restoring consistent physical inter-slice intensity units after pre-whitening."""
+    W = np.asarray(W_mat, dtype=np.complex128)
+    C = max(W.shape[0], 1)
+    mean_pow = float(np.real(np.trace(W.conj().T @ W))) / float(C)
+    return 1.0 / math.sqrt(mean_pow) if mean_pow > 1e-24 else 1.0
+
+
 def _reconstruct_slice(
     method: str,
     k_under: np.ndarray,
@@ -565,6 +573,14 @@ def _process_one_patient(task: dict) -> dict:
         "runs": {},
     }
 
+    # Volume-level foreground RMS ensures every slice z shares the exact same hardware thermal noise std
+    fg_vol = vol_yxzt > np.percentile(vol_yxzt, 70)
+    vol_sig_rms = (
+        float(np.sqrt(np.mean(vol_yxzt[fg_vol] ** 2)))
+        if np.any(fg_vol)
+        else float(np.sqrt(np.mean(vol_yxzt ** 2)))
+    )
+
     # Cache simulated multi-coil k-space per SNR level so R=4x and R=8x share the exact same noisy scan!
     k_sim_by_snr: dict[float, list[np.ndarray]] = {}
     unique_snrs = sorted({REGIME_SPECS[rk]["snr_db"] for rk in regimes})
@@ -579,6 +595,7 @@ def _process_one_patient(task: dict) -> dict:
                 seed=sl_seed,
                 coil_corr=coil_corr,
                 flow_phase_rad=flow_phase_rad,
+                ref_sig_rms=vol_sig_rms,
             )
             k_slices.append(k_noisy)
         k_sim_by_snr[snr_db] = k_slices
@@ -590,13 +607,16 @@ def _process_one_patient(task: dict) -> dict:
         k_slices = k_sim_by_snr[snr_db]
 
         if r_target <= 1.01:
-            # Fully-sampled 1x noisy multi-coil reference
+            # Fully-sampled 1x noisy multi-coil Roemer/SENSE optimal coil combination (apples-to-apples
+            # 1-DOF noise floor vs SENSE solvers; avoids sqrt(C) uncombined RSS background bias!)
             t_r0 = time.time()
             rss_full = np.empty((H, W, D, T), dtype=np.float32)
             for z in range(D):
-                kw, _, _ = prewhiten_multicoil_kspace(k_slices[z])
+                kw, W_full, _ = prewhiten_multicoil_kspace(k_slices[z])
+                sm_full = estimate_coil_maps_walsh(kw, is_kspace=True, kernel_size=9, device=str(dev))
                 imgs = ifft2c_torch(torch.as_tensor(kw, device=dev), dims=(-3, -2)).cpu().numpy()
-                rss_full[:, :, z, :] = np.sqrt(np.sum(np.abs(imgs) ** 2, axis=0) + 1e-12).astype(np.float32)
+                x_full = np.sum(np.conj(sm_full)[:, :, :, None] * imgs, axis=0)
+                rss_full[:, :, z, :] = (_rss_from_xhat(x_full, sm_full) * _whitening_inv_gain(W_full)).astype(np.float32)
             rec_sec = time.time() - t_r0
             t_s0 = time.time()
             seg = predict_volume_4d_nnunet(
@@ -622,9 +642,9 @@ def _process_one_patient(task: dict) -> dict:
         slice_prep = []
         for z in range(D):
             k_under_raw = np.where(mask[None, :, :, :], k_slices[z], 0.0).astype(np.complex64)
-            k_u, _, sigma_w = prewhiten_multicoil_kspace(k_under_raw)
+            k_u, W_u, sigma_w = prewhiten_multicoil_kspace(k_under_raw)
             sm_u = estimate_coil_maps_walsh(k_u, is_kspace=True, kernel_size=9, device=str(dev))
-            slice_prep.append((k_u, sm_u, float(sigma_w ** 2)))
+            slice_prep.append((k_u, sm_u, float(sigma_w ** 2), _whitening_inv_gain(W_u)))
 
         run_methods: dict[str, Any] = {}
         for mname in active_methods:
@@ -632,7 +652,7 @@ def _process_one_patient(task: dict) -> dict:
             dc_vals = []
             rec_sec_tot = 0.0
             for z in range(D):
-                k_u, sm_u, v_noise = slice_prep[z]
+                k_u, sm_u, v_noise, inv_gain = slice_prep[z]
                 x_hat, rs = _reconstruct_slice(
                     mname, k_u, mask, sm_u,
                     noise_var=v_noise,
@@ -643,7 +663,7 @@ def _process_one_patient(task: dict) -> dict:
                 )
                 rec_sec_tot += rs
                 dc_vals.append(_compute_dc_residual(x_hat, k_u, mask, sm_u, dev))
-                rss_4d[:, :, z, :] = _rss_from_xhat(x_hat, sm_u)
+                rss_4d[:, :, z, :] = (_rss_from_xhat(x_hat, sm_u) * inv_gain).astype(np.float32)
 
             t_s0 = time.time()
             seg = predict_volume_4d_nnunet(
@@ -785,6 +805,8 @@ def _plot_phase3b_figure(records: list[dict], regimes: list[str], out_path: str)
         ax2.axhline(bias, color="#111", ls="-", lw=1.2)
         ax2.axhline(lo, color="#C0392B", ls="--", lw=1.0)
         ax2.axhline(hi, color="#C0392B", ls="--", lw=1.0)
+        if len(da) == 0:
+            continue
         ymin, ymax = min(float(da.min()), lo, -5.0), max(float(da.max()), hi, 5.0)
         ypad = max(0.20 * (ymax - ymin), 3.0)
         ax2.set_ylim(ymin - ypad, ymax + ypad)
@@ -1326,17 +1348,23 @@ def main():
     print(f"Discovered cohort: n={len(items)} | vendors={dict(Counter(x['vendor'] for x in items))} | datasets={dict(Counter(x['dataset'] for x in items))}")
     print(f"Congenital shunt cases (TOF/TR/CIA): {sum(1 for x in items if x['is_congenital_shunt'])}")
 
-    # Select stratified subset indices for optional LLR-GD-VAMP parity check
+    # Select stratified subset indices for optional LLR-GD-VAMP parity check (balanced across vendor AND dataset)
     vamp_ids: set[str] = set()
     if a.vamp_subset > 0:
-        by_v: dict[str, list[dict]] = {}
+        by_vd: dict[tuple[str, str], list[dict]] = {}
         for it in items:
-            by_v.setdefault(it["vendor"], []).append(it)
-        per_v_vamp = max(1, a.vamp_subset // max(len(by_v), 1))
-        for v in sorted(by_v):
-            for it in by_v[v][:per_v_vamp]:
-                if len(vamp_ids) < a.vamp_subset:
-                    vamp_ids.add(it["case_id"])
+            by_vd.setdefault((it["vendor"], it["dataset"]), []).append(it)
+        keys_vd = sorted(by_vd)
+        ptr = {k: 0 for k in keys_vd}
+        while len(vamp_ids) < a.vamp_subset:
+            progressed = False
+            for k in keys_vd:
+                if ptr[k] < len(by_vd[k]) and len(vamp_ids) < a.vamp_subset:
+                    vamp_ids.add(by_vd[k][ptr[k]]["case_id"])
+                    ptr[k] += 1
+                    progressed = True
+            if not progressed:
+                break
 
     completed_by_id: dict[str, dict] = {}
     if os.path.isfile(ckpt_path):
@@ -1443,8 +1471,11 @@ def main():
         cached_m = load_nnunet_acdc_2d(checkpoint_path=nnunet_ckpt, device=a.device) if pending_tasks else None
         for t in pending_tasks:
             t["_cached_model"] = cached_m
-            rec = _process_one_patient(t)
-            _log_done(rec)
+            try:
+                rec = _process_one_patient(t)
+                _log_done(rec)
+            except ValueError as exc:
+                print(f"  !! skipped corrupt case {t['item']['case_id']}: {exc}", flush=True)
 
     ordered = [completed_by_id[it["case_id"]] for it in items if it["case_id"] in completed_by_id]
     build_phase3bc_reports(ordered, a.regimes, a.methods, a.out)

@@ -439,6 +439,7 @@ def simulate_realistic_multicoil(
     seed: int = 0,
     coil_corr: float = 0.30,
     flow_phase_rad: float = 1.10,
+    ref_sig_rms: float | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
     """Simulate physically faithful complex multi-coil 2D+t k-space from a magnitude cine slice.
 
@@ -521,8 +522,11 @@ def simulate_realistic_multicoil(
     k_clean = fft2c_torch(cx, dims=(-3, -2)).numpy()
 
     # 4. Correlated circular complex Gaussian noise CN(0, sigma_w^2 * Psi) calibrated to `snr_db`
-    fg = mag > np.percentile(mag, 70)
-    sig_rms = float(np.sqrt(np.mean(mag[fg] ** 2))) if np.any(fg) else float(np.sqrt(np.mean(mag ** 2)))
+    if ref_sig_rms is not None and float(ref_sig_rms) > 0.0:
+        sig_rms = float(ref_sig_rms)
+    else:
+        fg = mag > np.percentile(mag, 70)
+        sig_rms = float(np.sqrt(np.mean(mag[fg] ** 2))) if np.any(fg) else float(np.sqrt(np.mean(mag ** 2)))
     sigma_w = sig_rms * (10.0 ** (-float(snr_db) / 20.0))
     z_iid = (rng.normal(0.0, 1.0, k_clean.shape) + 1j * rng.normal(0.0, 1.0, k_clean.shape)) * (sigma_w / math.sqrt(2.0))
     if coil_corr > 1e-6 and n_coils > 1:

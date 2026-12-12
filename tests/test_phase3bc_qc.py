@@ -143,3 +143,58 @@ def test_shunt_classifier_no_false_substring_match():
     assert not _is_congenital_shunt("HYPERTROPHIC")
     assert not _is_congenital_shunt("CONTROL")
     assert not _is_congenital_shunt("DCM")
+
+
+def test_compute_auprc_tie_order_invariance():
+    # Exact tie permutation counterexample: both permutations must give identical AP = 0.50
+    s = np.array([1.0, 1.0, 0.2, 0.2], dtype=np.float64)
+    y_a = np.array([1, 0, 1, 0], dtype=bool)
+    y_b = np.array([0, 1, 0, 1], dtype=bool)
+    assert compute_auprc(s, y_a) == pytest.approx(0.50, abs=1e-12)
+    assert compute_auprc(s, y_b) == pytest.approx(0.50, abs=1e-12)
+    # All-tied fallback sentinel (e.g. fg_entropy=1.0) -> exact base rate 1/3 regardless of order
+    s_all = np.ones(3, dtype=np.float64)
+    assert compute_auprc(s_all, np.array([True, False, False])) == pytest.approx(1.0 / 3.0, abs=1e-12)
+    assert compute_auprc(s_all, np.array([False, False, True])) == pytest.approx(1.0 / 3.0, abs=1e-12)
+    # No ties exact AP = 0.5*1.0 + 0.5*(2/3) = 5/6
+    assert compute_auprc(np.array([0.9, 0.7, 0.4, 0.1]), y_a) == pytest.approx(5.0 / 6.0, abs=1e-12)
+
+
+def test_volume_ref_sig_rms_and_roemer_sense_combine_invariants():
+    import torch
+    from inr4d.recon.multicoil import estimate_coil_maps_walsh, ifft2c_torch
+    from scripts.run_phase3bc_cross_vendor_qc import _rss_from_xhat, _whitening_inv_gain
+
+    mid = _synthetic_beating_heart(96, 96, 12)
+    dim = mid * 0.25
+    vol_ref = float(np.sqrt(np.mean(mid[mid > np.percentile(mid, 70)] ** 2)))
+
+    k_mid, _, _, sw_mid = simulate_realistic_multicoil(
+        mid, n_coils=8, snr_db=20.0, seed=11, coil_corr=0.30, ref_sig_rms=vol_ref
+    )
+    k_dim, _, _, sw_dim = simulate_realistic_multicoil(
+        dim, n_coils=8, snr_db=20.0, seed=12, coil_corr=0.30, ref_sig_rms=vol_ref
+    )
+    assert sw_mid == pytest.approx(sw_dim, rel=1e-12)
+
+    # Pre-whiten + Roemer/SENSE combine + inv_gain must preserve the 4.0x inter-slice brightness ratio
+    def _roemer_and_raw_rss(k_raw):
+        kw, W, _ = prewhiten_multicoil_kspace(k_raw)
+        sm = estimate_coil_maps_walsh(kw, is_kspace=True, kernel_size=9, device="cpu")
+        imgs = ifft2c_torch(torch.as_tensor(kw), dims=(-3, -2)).numpy()
+        x_sense = np.sum(np.conj(sm)[:, :, :, None] * imgs, axis=0)
+        g = _whitening_inv_gain(W)
+        sense_mag = _rss_from_xhat(x_sense, sm) * g
+        raw_rss = np.sqrt(np.sum(np.abs(imgs) ** 2, axis=0) + 1e-12) * g
+        return sense_mag, raw_rss
+
+    s_mid, rss_mid = _roemer_and_raw_rss(k_mid)
+    s_dim, _ = _roemer_and_raw_rss(k_dim)
+
+    fg_mask = mid > 0.8
+    bg_mask = mid == 0.0
+    ratio = float(s_mid[fg_mask].mean() / s_dim[fg_mask].mean())
+    assert 3.5 < ratio < 4.5, f"Inter-slice intensity ratio distorted: expected ~4.0, got {ratio:.3f}"
+    # Roemer/SENSE background floor must be >2.2x lower than 8-coil uncombined RSS (sqrt(8) vs ~0.89)
+    bg_reduction = float(rss_mid[bg_mask].mean() / s_mid[bg_mask].mean())
+    assert bg_reduction > 2.2, f"Expected Roemer bg reduction >2.2x vs 8-coil RSS, got {bg_reduction:.2f}x"

@@ -9,9 +9,11 @@ import torch
 
 from inr4d.models.nnunet2d import (
     NNUNET_ACDC_EXPECTED_TENSORS,
+    NNUNET_ACDC_TARGET_SPACING_MM,
     NNUNet2DACDC,
     load_nnunet_acdc_2d,
     predict_slice_2dt_nnunet,
+    predict_volume_4d_nnunet,
 )
 
 
@@ -44,6 +46,35 @@ def test_nnunet2d_predict_slice_2dt_preserves_native_grid_and_simplex():
     assert out["pred"].dtype == np.uint8
     np.testing.assert_allclose(out["probs"].sum(axis=0), 1.0, atol=1e-4)
     assert out["resampled_shape"][0] > 104  # resampled from 2.94 mm to 1.5625 mm
+
+
+def test_nnunet2d_predict_volume_4d_parity_and_entropy():
+    torch.manual_seed(0)
+    model = NNUNet2DACDC(in_channels=1, num_classes=4).eval()
+    rng = np.random.default_rng(19)
+    sl = np.abs(rng.standard_normal((64, 64, 3))).astype(np.float32)
+    out_2d = predict_slice_2dt_nnunet(
+        model,
+        sl,
+        spacing_yx_mm=NNUNET_ACDC_TARGET_SPACING_MM,
+        device="cpu",
+        tta_mirror=False,
+        batch_size=3,
+        use_amp=False,
+    )
+    out_4d = predict_volume_4d_nnunet(
+        model,
+        sl[:, :, None, :],
+        spacing_yx_mm=NNUNET_ACDC_TARGET_SPACING_MM,
+        device="cpu",
+        tta_mirror=False,
+        batch_size=3,
+        use_amp=False,
+    )
+    assert out_4d["pred"].shape == (64, 64, 1, 3)
+    assert out_4d["pred"].dtype == np.uint8
+    assert 0.0 <= out_4d["fg_entropy"] <= 1.0
+    np.testing.assert_array_equal(out_4d["pred"][:, :, 0, :], out_2d["pred"])
 
 
 def test_nnunet2d_fail_loud_on_corrupted_state_dict(tmp_path):
