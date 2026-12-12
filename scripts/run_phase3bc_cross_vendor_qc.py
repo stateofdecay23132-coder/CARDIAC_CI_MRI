@@ -581,30 +581,12 @@ def _process_one_patient(task: dict) -> dict:
         else float(np.sqrt(np.mean(vol_yxzt ** 2)))
     )
 
-    # Cache simulated multi-coil k-space per SNR level so R=4x and R=8x share the exact same noisy scan!
-    k_sim_by_snr: dict[float, list[np.ndarray]] = {}
-    unique_snrs = sorted({REGIME_SPECS[rk]["snr_db"] for rk in regimes})
-    for snr_db in unique_snrs:
-        k_slices = []
-        for z in range(D):
-            sl_seed = 5000 + case_idx * 97 + z * 13 + int(round(snr_db))
-            k_noisy, _, _, _ = simulate_realistic_multicoil(
-                vol_yxzt[:, :, z, :],
-                n_coils=n_coils,
-                snr_db=snr_db,
-                seed=sl_seed,
-                coil_corr=coil_corr,
-                flow_phase_rad=flow_phase_rad,
-                ref_sig_rms=vol_sig_rms,
-            )
-            k_slices.append(k_noisy)
-        k_sim_by_snr[snr_db] = k_slices
-
+    # Stream slice-by-slice with deterministic `sl_seed` so full_1x / R4x / R8x share bit-identical
+    # noisy k-space without ever holding D x [C, H, W, T] multi-coil k-space in Host RAM (~12x lower RAM!).
     for rkey in regimes:
         spec = REGIME_SPECS[rkey]
         r_target = float(spec["r_target"])
         snr_db = float(spec["snr_db"])
-        k_slices = k_sim_by_snr[snr_db]
 
         if r_target <= 1.01:
             # Fully-sampled 1x noisy multi-coil Roemer/SENSE optimal coil combination (apples-to-apples
@@ -612,12 +594,26 @@ def _process_one_patient(task: dict) -> dict:
             t_r0 = time.time()
             rss_full = np.empty((H, W, D, T), dtype=np.float32)
             for z in range(D):
-                kw, W_full, _ = prewhiten_multicoil_kspace(k_slices[z])
+                sl_seed = 5000 + case_idx * 97 + z * 13 + int(round(snr_db))
+                k_noisy, _, _, _ = simulate_realistic_multicoil(
+                    vol_yxzt[:, :, z, :],
+                    n_coils=n_coils,
+                    snr_db=snr_db,
+                    seed=sl_seed,
+                    coil_corr=coil_corr,
+                    flow_phase_rad=flow_phase_rad,
+                    ref_sig_rms=vol_sig_rms,
+                )
+                kw, W_full, _ = prewhiten_multicoil_kspace(k_noisy)
+                del k_noisy
                 sm_full = estimate_coil_maps_walsh(kw, is_kspace=True, kernel_size=9, device=str(dev))
                 imgs = ifft2c_torch(torch.as_tensor(kw, device=dev), dims=(-3, -2)).cpu().numpy()
                 x_full = np.sum(np.conj(sm_full)[:, :, :, None] * imgs, axis=0)
                 rss_full[:, :, z, :] = (_rss_from_xhat(x_full, sm_full) * _whitening_inv_gain(W_full)).astype(np.float32)
+                del kw, sm_full, imgs, x_full
             rec_sec = time.time() - t_r0
+            if dev.type == "cuda":
+                torch.cuda.empty_cache()
             t_s0 = time.time()
             seg = predict_volume_4d_nnunet(
                 model, rss_full, spacing_yx_mm=sp_yxz[:2], device=dev, tta_mirror=tta_mirror, use_amp=use_amp
@@ -630,29 +626,40 @@ def _process_one_patient(task: dict) -> dict:
             )
             rec["runs"][rkey] = {"r_eff": 1.0, "methods": {"full_1x": met}}
             del rss_full, seg
+            if dev.type == "cuda":
+                torch.cuda.empty_cache()
             continue
 
-        # Accelerated regime (R=4x or R=8x VISTA)
+        # Accelerated regime (R=4x or R=8x VISTA) — slice-by-slice to keep Host RAM < 1.5 GB & VRAM < 2 GB
         mask, r_eff = make_vista_kt_mask(H, W, T, accel=r_target, pe_axis=0)
         active_methods = list(methods)
         if run_vamp and "llr_gd_vamp" not in active_methods:
             active_methods.append("llr_gd_vamp")
 
-        # Precompute strictly zero-leakage whitened k_under & Walsh coil maps per slice ONCE for all methods
-        slice_prep = []
-        for z in range(D):
-            k_under_raw = np.where(mask[None, :, :, :], k_slices[z], 0.0).astype(np.complex64)
-            k_u, W_u, sigma_w = prewhiten_multicoil_kspace(k_under_raw)
-            sm_u = estimate_coil_maps_walsh(k_u, is_kspace=True, kernel_size=9, device=str(dev))
-            slice_prep.append((k_u, sm_u, float(sigma_w ** 2), _whitening_inv_gain(W_u)))
+        rss_by_method = {m: np.empty((H, W, D, T), dtype=np.float32) for m in active_methods}
+        dc_by_method: dict[str, list[float]] = {m: [] for m in active_methods}
+        rec_sec_by_method: dict[str, float] = {m: 0.0 for m in active_methods}
 
-        run_methods: dict[str, Any] = {}
-        for mname in active_methods:
-            rss_4d = np.empty((H, W, D, T), dtype=np.float32)
-            dc_vals = []
-            rec_sec_tot = 0.0
-            for z in range(D):
-                k_u, sm_u, v_noise, inv_gain = slice_prep[z]
+        for z in range(D):
+            sl_seed = 5000 + case_idx * 97 + z * 13 + int(round(snr_db))
+            k_noisy, _, _, _ = simulate_realistic_multicoil(
+                vol_yxzt[:, :, z, :],
+                n_coils=n_coils,
+                snr_db=snr_db,
+                seed=sl_seed,
+                coil_corr=coil_corr,
+                flow_phase_rad=flow_phase_rad,
+                ref_sig_rms=vol_sig_rms,
+            )
+            k_under_raw = np.where(mask[None, :, :, :], k_noisy, 0.0).astype(np.complex64)
+            del k_noisy
+            k_u, W_u, sigma_w = prewhiten_multicoil_kspace(k_under_raw)
+            del k_under_raw
+            sm_u = estimate_coil_maps_walsh(k_u, is_kspace=True, kernel_size=9, device=str(dev))
+            v_noise = float(sigma_w ** 2)
+            inv_gain = _whitening_inv_gain(W_u)
+
+            for mname in active_methods:
                 x_hat, rs = _reconstruct_slice(
                     mname, k_u, mask, sm_u,
                     noise_var=v_noise,
@@ -661,10 +668,18 @@ def _process_one_patient(task: dict) -> dict:
                     seed=z,
                     device=dev,
                 )
-                rec_sec_tot += rs
-                dc_vals.append(_compute_dc_residual(x_hat, k_u, mask, sm_u, dev))
-                rss_4d[:, :, z, :] = (_rss_from_xhat(x_hat, sm_u) * inv_gain).astype(np.float32)
+                rec_sec_by_method[mname] += rs
+                dc_by_method[mname].append(_compute_dc_residual(x_hat, k_u, mask, sm_u, dev))
+                rss_by_method[mname][:, :, z, :] = (_rss_from_xhat(x_hat, sm_u) * inv_gain).astype(np.float32)
+                del x_hat
 
+            del k_u, sm_u
+            if dev.type == "cuda":
+                torch.cuda.empty_cache()
+
+        run_methods: dict[str, Any] = {}
+        for mname in active_methods:
+            rss_4d = rss_by_method.pop(mname)
             t_s0 = time.time()
             seg = predict_volume_4d_nnunet(
                 model, rss_4d, spacing_yx_mm=sp_yxz[:2], device=dev, tta_mirror=tta_mirror, use_amp=use_amp
@@ -674,18 +689,17 @@ def _process_one_patient(task: dict) -> dict:
             run_methods[mname] = _evaluate_4d_vs_radiologist_gt(
                 seg["pred"], gt_ed, gt_es, ed_gt, es_gt, sp_yxz, gt_bm,
                 fg_entropy=seg["fg_entropy"],
-                dc_residual=float(np.mean(dc_vals)),
-                recon_seconds=rec_sec_tot,
+                dc_residual=float(np.mean(dc_by_method[mname])),
+                recon_seconds=rec_sec_by_method[mname],
                 seg_seconds=seg_sec,
             )
             del rss_4d, seg
+            if dev.type == "cuda":
+                torch.cuda.empty_cache()
 
         rec["runs"][rkey] = {"r_eff": round(float(r_eff), 3), "methods": run_methods}
-        del slice_prep
-        if dev.type == "cuda":
-            torch.cuda.empty_cache()
 
-    del k_sim_by_snr, vol_yxzt
+    del vol_yxzt
     if task.get("_cached_model") is None:
         del model
     if dev.type == "cuda":

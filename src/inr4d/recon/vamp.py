@@ -233,16 +233,19 @@ def llr_gd_vamp_recon(
             r2 = rho * r2_raw + (1.0 - rho) * r2_prev
         gamma2_prev, r2_prev = gamma2, r2
 
-        # 2. Linear multi-coil SENSE LMMSE step + exact batched Hutchinson trace simultaneously
+        # 2. Linear multi-coil SENSE LMMSE step + exact Hutchinson trace (sequential B=1 probes -> 3x lower peak VRAM)
         rhs_x = gamma_w * Ahy + gamma2 * r2
-        rhs_all = torch.cat([rhs_x.unsqueeze(0), probes], dim=0)
-        x0_all = torch.cat([x1.unsqueeze(0), torch.zeros_like(probes)], dim=0)
-        sol_all = _cg_lmmse_solve(op, rhs_all, gamma_w=gamma_w, gamma_2=gamma2, x0=x0_all, cg_iters=cg_iters)
-        x2 = sol_all[0]
-        q_probes = sol_all[1:]
+        x2 = _cg_lmmse_solve(op, rhs_x, gamma_w=gamma_w, gamma_2=gamma2, x0=x1, cg_iters=cg_iters)
+        del rhs_x
 
         # Unbiased multi-coil trace: alpha_2 = (gamma_2 / (P*N)) * sum_j Re(<b_j, q_j>)
-        tr_est = float(gamma2 * (probes.real * q_probes.real + probes.imag * q_probes.imag).sum().item()) / (P_h * N_vox)
+        tr_sum = 0.0
+        for p_i in range(P_h):
+            pb = probes[p_i]
+            qp = _cg_lmmse_solve(op, pb, gamma_w=gamma_w, gamma_2=gamma2, x0=None, cg_iters=cg_iters)
+            tr_sum += float((pb.real * qp.real + pb.imag * qp.imag).sum().item())
+            del qp
+        tr_est = float(gamma2 * tr_sum) / (P_h * N_vox)
         alpha2_c = min(max(tr_est, 0.01), 0.96)
 
         # Divergence safeguard
