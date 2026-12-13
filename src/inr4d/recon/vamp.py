@@ -155,6 +155,7 @@ def llr_gd_vamp_recon(
     use_g_map: bool = True,
     device: str | torch.device = "cpu",
     seed: int = 0,
+    warm_start: torch.Tensor | None = None,
 ) -> dict:
     """Parameter-Free Complex Multi-Coil LLR-GD-VAMP with Exact Stein & Multi-Coil Hutchinson Trace.
 
@@ -182,7 +183,11 @@ def llr_gd_vamp_recon(
     gamma_w = 1.0 / sigma2
 
     # Warm-start from k-t linear interpolation (identical across all iterative methods)
-    x_init = torch.as_tensor(kt_linear_multicoil_recon(k_under, mask, smaps, device=dev), dtype=torch.complex64, device=dev)
+    x_init = (
+        warm_start.to(device=dev, dtype=torch.complex64).clone()
+        if warm_start is not None
+        else torch.as_tensor(kt_linear_multicoil_recon(k_under, mask, smaps, device=dev), dtype=torch.complex64, device=dev)
+    )
     Ahy = op.adjoint(y_t)
     y_masked = torch.where(m_t.unsqueeze(0), y_t, torch.zeros_like(y_t))
 
@@ -301,6 +306,7 @@ def llr_gd_pocs_recon(
     use_g_map: bool = True,
     device: str | torch.device = "cpu",
     seed: int = 0,
+    warm_start: torch.Tensor | None = None,
 ) -> dict:
     """Strong Fair Ablation: Complex Multi-Coil LLR-GD Proximal Gradient / FISTA WITHOUT VAMP Onsager.
 
@@ -318,7 +324,11 @@ def llr_gd_pocs_recon(
     Ahy = op.adjoint(y_t)
     g_map = op.estimate_g_map(gamma_ratio=0.05, n_probes=6, cg_iters=5, seed=seed) if use_g_map else None
 
-    x = torch.as_tensor(kt_linear_multicoil_recon(k_under, mask, smaps, device=dev), dtype=torch.complex64, device=dev)
+    x = (
+        warm_start.to(device=dev, dtype=torch.complex64).clone()
+        if warm_start is not None
+        else torch.as_tensor(kt_linear_multicoil_recon(k_under, mask, smaps, device=dev), dtype=torch.complex64, device=dev)
+    )
     z = x.clone()
     t_fista = 1.0
     step = 0.95
@@ -492,6 +502,7 @@ def llr_fista_recon(
     max_iter: int = 40,
     device: str | torch.device = "cpu",
     seed: int = 0,
+    warm_start: torch.Tensor | None = None,
 ) -> dict:
     """Classical Multi-Coil Locally Low-Rank FISTA (BART `pics -R L` equivalent)."""
     t0 = time.time()
@@ -503,7 +514,11 @@ def llr_fista_recon(
     op = MultiCoilKTOperator(s_t, m_t)
     Ahy = op.adjoint(y_t)
 
-    x = torch.as_tensor(kt_linear_multicoil_recon(k_under, mask, smaps, device=dev), dtype=torch.complex64, device=dev)
+    x = (
+        warm_start.to(device=dev, dtype=torch.complex64).clone()
+        if warm_start is not None
+        else torch.as_tensor(kt_linear_multicoil_recon(k_under, mask, smaps, device=dev), dtype=torch.complex64, device=dev)
+    )
     # Relative threshold scaled to median leading singular value of initial patches (standard in BART)
     if lam_is_relative:
         # Approximate scale from image RMS * sqrt(P^2 * T)
@@ -543,6 +558,7 @@ def sure_llr_fista_recon(
     use_g_map: bool = False,
     device: str | torch.device = "cpu",
     seed: int = 0,
+    warm_start: torch.Tensor | None = None,
 ) -> dict:
     """Parameter-Free Complex Multi-Coil SURE-SVT LLR FISTA (direct parameter-free competitor)."""
     t0 = time.time()
@@ -555,7 +571,11 @@ def sure_llr_fista_recon(
     Ahy = op.adjoint(y_t)
     g_map = op.estimate_g_map(gamma_ratio=0.05, n_probes=6, cg_iters=5, seed=seed) if use_g_map else None
 
-    x = torch.as_tensor(kt_linear_multicoil_recon(k_under, mask, smaps, device=dev), dtype=torch.complex64, device=dev)
+    x = (
+        warm_start.to(device=dev, dtype=torch.complex64).clone()
+        if warm_start is not None
+        else torch.as_tensor(kt_linear_multicoil_recon(k_under, mask, smaps, device=dev), dtype=torch.complex64, device=dev)
+    )
     z = x.clone()
     t_fista = 1.0
     step = 0.95
@@ -658,6 +678,7 @@ def kt_pca_multicoil_recon(
     n_basis: int | None = None,
     max_iter: int = 30,
     device: str | torch.device = "cpu",
+    warm_start: torch.Tensor | None = None,
 ) -> dict:
     """Clinical-standard Multi-Coil k-t PCA (Pedersen et al., MRM 2009) dynamic MRI baseline.
 
@@ -707,7 +728,11 @@ def kt_pca_multicoil_recon(
     P_t = (V_K * w.unsqueeze(0)) @ V_K.conj().T  # [T, T] Wiener-weighted temporal PCA operator
 
     # 2. Projected FISTA onto Wiener-weighted temporal PCA basis with multi-coil SENSE DC
-    x = torch.as_tensor(kt_linear_multicoil_recon(k_under, mask, smaps, device=dev), dtype=torch.complex64, device=dev)
+    x = (
+        warm_start.to(device=dev, dtype=torch.complex64).clone()
+        if warm_start is not None
+        else torch.as_tensor(kt_linear_multicoil_recon(k_under, mask, smaps, device=dev), dtype=torch.complex64, device=dev)
+    )
     z = x.clone()
     t_fista = 1.0
     step = 0.95

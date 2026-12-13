@@ -203,3 +203,23 @@ def test_volume_ref_sig_rms_and_roemer_sense_combine_invariants():
     # Roemer/SENSE background floor must be >2.2x lower than 8-coil uncombined RSS (sqrt(8) vs ~0.89)
     bg_reduction = float(rss_mid[bg_mask].mean() / s_mid[bg_mask].mean())
     assert bg_reduction > 2.2, f"Expected Roemer bg reduction >2.2x vs 8-coil RSS, got {bg_reduction:.2f}x"
+
+
+def test_shared_warm_start_is_bit_exact_and_immutable():
+    import torch
+    from inr4d.recon.multicoil import make_vista_kt_mask
+    from inr4d.recon.vamp import kt_linear_multicoil_recon
+    from scripts import run_phase3bc_cross_vendor_qc as run3
+
+    k, _, sm, sw = simulate_realistic_multicoil(_synthetic_beating_heart(24, 24, 6), n_coils=2, snr_db=20.0, seed=3)
+    mask, _ = make_vista_kt_mask(24, 24, 6, accel=4.0)
+    k_u = np.where(mask[None, :, :, :], k, 0.0).astype(np.complex64)
+    warm = torch.as_tensor(kt_linear_multicoil_recon(k_u, mask, sm, device="cpu"), dtype=torch.complex64)
+    orig = warm.clone()
+    for method in (*run3.DEFAULT_METHODS, "llr_gd_vamp"):
+        ref, _ = run3._reconstruct_slice(method, k_u, mask, sm, sw ** 2, 0.20, 12, 0, torch.device("cpu"))
+        got, _ = run3._reconstruct_slice(
+            method, k_u, mask, sm, sw ** 2, 0.20, 12, 0, torch.device("cpu"), warm_start=warm
+        )
+        np.testing.assert_array_equal(got, ref)
+        assert torch.equal(warm, orig)

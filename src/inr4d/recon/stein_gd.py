@@ -284,6 +284,8 @@ def llr_gd_denoise_and_div_torch(
         x_w_hat = x_s_hat
 
     x_hat = (x_w_hat * g) if g is not None else x_w_hat
+    if not compute_div:
+        return x_hat, 0.0, 0.0
     alpha_mean = float(alphas.mean().item())
     rank_mean = float(ranks.float().mean().item())
     return x_hat, alpha_mean, rank_mean

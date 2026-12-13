@@ -73,6 +73,7 @@ from inr4d.recon.multicoil import (
     simulate_realistic_multicoil,
 )
 from inr4d.recon.vamp import (
+    kt_linear_multicoil_recon,
     kt_pca_multicoil_recon,
     llr_fista_recon,
     llr_gd_fista_recon,
@@ -354,13 +355,16 @@ def _reconstruct_slice(
     patch_size: int,
     seed: int,
     device: torch.device,
+    warm_start: torch.Tensor | None = None,
 ) -> tuple[np.ndarray, float]:
     t0 = time.time()
     sw = math.sqrt(max(float(noise_var), 1e-12))
     if method == "zero_filled":
         return zf_multicoil_recon(k_under, mask, smaps, density_comp=True, device=device), time.time() - t0
     if method == "kt_pca":
-        res = kt_pca_multicoil_recon(k_under, mask, smaps, noise_var=noise_var, max_iter=30, device=device)
+        res = kt_pca_multicoil_recon(
+            k_under, mask, smaps, noise_var=noise_var, max_iter=30, device=device, warm_start=warm_start
+        )
         return res["reconstructed"], res["seconds"]
     if method == "llr_fista_oracle":
         res = llr_fista_recon(
@@ -371,6 +375,7 @@ def _reconstruct_slice(
             max_iter=30,
             device=device,
             seed=seed,
+            warm_start=warm_start,
         )
         return res["reconstructed"], res["seconds"]
     if method == "sure_llr_fista":
@@ -382,6 +387,7 @@ def _reconstruct_slice(
             use_g_map=False,
             device=device,
             seed=seed,
+            warm_start=warm_start,
         )
         return res["reconstructed"], res["seconds"]
     if method == "llr_gd_fista":
@@ -393,6 +399,7 @@ def _reconstruct_slice(
             use_g_map=False,
             device=device,
             seed=seed,
+            warm_start=warm_start,
         )
         return res["reconstructed"], res["seconds"]
     if method == "llr_gd_vamp":
@@ -406,6 +413,7 @@ def _reconstruct_slice(
             use_g_map=True,
             device=device,
             seed=seed,
+            warm_start=warm_start,
         )
         return res["reconstructed"], res["seconds"]
     raise ValueError(f"Unknown method: {method}")
@@ -659,6 +667,13 @@ def _process_one_patient(task: dict) -> dict:
             v_noise = float(sigma_w ** 2)
             inv_gain = _whitening_inv_gain(W_u)
 
+            # Compute k-t linear warm-start ONCE per slice instead of 5-6x (identical input, zero mutation)
+            t_w0 = time.time()
+            warm_t = torch.as_tensor(
+                kt_linear_multicoil_recon(k_u, mask, sm_u, device=dev), dtype=torch.complex64, device=dev
+            )
+            warm_sec = time.time() - t_w0
+
             for mname in active_methods:
                 x_hat, rs = _reconstruct_slice(
                     mname, k_u, mask, sm_u,
@@ -667,15 +682,17 @@ def _process_one_patient(task: dict) -> dict:
                     patch_size=patch_size,
                     seed=z,
                     device=dev,
+                    warm_start=warm_t,
                 )
-                rec_sec_by_method[mname] += rs
+                rec_sec_by_method[mname] += rs + (warm_sec if mname != "zero_filled" else 0.0)
                 dc_by_method[mname].append(_compute_dc_residual(x_hat, k_u, mask, sm_u, dev))
                 rss_by_method[mname][:, :, z, :] = (_rss_from_xhat(x_hat, sm_u) * inv_gain).astype(np.float32)
                 del x_hat
 
-            del k_u, sm_u
-            if dev.type == "cuda":
-                torch.cuda.empty_cache()
+            del k_u, sm_u, warm_t
+
+        if dev.type == "cuda":
+            torch.cuda.empty_cache()
 
         run_methods: dict[str, Any] = {}
         for mname in active_methods:
