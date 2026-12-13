@@ -21,7 +21,8 @@ dependencies = [
 test = ["pytest>=7.0"]
 
 [tool.setuptools.packages.find]
-where = ["src"]
+where = ["src", "."]
+include = ["inr4d*", "scripts*"]
 
 [tool.ruff]
 line-length = 100
