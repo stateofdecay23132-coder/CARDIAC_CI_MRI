@@ -104,12 +104,14 @@ def complex_gd_shrink_and_div_torch(
     noise_var: torch.Tensor | float,
     edge_eps: float = 1e-3,
     max_deriv: float | None = 50.0,
+    use_fp64: bool = True,
+    compute_div: bool = True,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Batched PyTorch Complex GD Shrinker + Exact Stein Divergence for [..., m, n] tensors.
 
     Supports both single complex matrices [m, n] and batched LLR patches [B, m, n] on CPU/CUDA.
-    Runs SVD / Hermitian Gram projection in complex128/float64 for numerical stability,
-    returning outputs cast back to Y.dtype.
+    Uses complex128/float64 when `use_fp64=True` (default, <1e-9 Stein precision for VAMP) or
+    complex64/float32 when `use_fp64=False` (32x faster FP32 throughput on Turing/T4 GPUs).
 
     Returns
     -------
@@ -127,20 +129,25 @@ def complex_gd_shrink_and_div_torch(
     else:
         A = Y
 
+    c_dt = torch.complex128 if use_fp64 else torch.complex64
+    r_dt = torch.float64 if use_fp64 else torch.float32
+    eps_s = 1e-30 if use_fp64 else 1e-12
+    eps_tau = 1e-15 if use_fp64 else 1e-9
+
     batch_shape = A.shape[:-2]
-    A_flat = A.reshape(-1, m, n).to(torch.complex128)
+    A_flat = A.reshape(-1, m, n).to(c_dt)
     B = A_flat.shape[0]
     dev = A_flat.device
     beta = float(n) / float(m)
 
     if isinstance(noise_var, torch.Tensor):
-        v = noise_var.to(device=dev, dtype=torch.float64).reshape(-1)
+        v = noise_var.to(device=dev, dtype=r_dt).reshape(-1)
         if v.numel() == 1:
             v = v.expand(B)
     else:
-        v = torch.full((B,), float(noise_var), dtype=torch.float64, device=dev)
+        v = torch.full((B,), float(noise_var), dtype=r_dt, device=dev)
 
-    # Exact Hermitian Gram matrix G = A^H A in complex128 [B, n, n] — avoids tall U allocation
+    # Exact Hermitian Gram matrix G = A^H A [B, n, n] — avoids tall U allocation
     G = torch.matmul(A_flat.conj().transpose(-2, -1), A_flat)
     eigvals, V = torch.linalg.eigh(G)                          # ascending real eigenvalues [B, n]
     eigvals = torch.flip(eigvals, dims=[-1]).clamp(min=0.0)
@@ -149,43 +156,48 @@ def complex_gd_shrink_and_div_torch(
 
     tau = torch.sqrt((float(m) * v).clamp(min=0.0)).unsqueeze(-1)  # [B, 1]
     edge = 1.0 + math.sqrt(beta)
-    zero_noise = (tau <= 1e-15).squeeze(-1)
+    zero_noise = (tau <= eps_tau).squeeze(-1)
 
-    y = s / tau.clamp(min=1e-30)
+    y = s / tau.clamp(min=eps_s)
     keep = y > (edge * (1.0 + edge_eps))
-    rad = ((y * y - 1.0 - beta) ** 2 - 4.0 * beta).clamp(min=1e-30)
+    rad = ((y * y - 1.0 - beta) ** 2 - 4.0 * beta).clamp(min=eps_s)
     sq = torch.sqrt(rad)
-    eta = torch.where(keep, tau * sq / y.clamp(min=1e-30), torch.zeros_like(s))
-    deta = torch.where(keep, (y ** 4 - (1.0 - beta) ** 2) / (y * y * sq).clamp(min=1e-30), torch.zeros_like(s))
-    if max_deriv is not None:
-        deta = deta.clamp(max=float(max_deriv))
+    eta = torch.where(keep, tau * sq / y.clamp(min=eps_s), torch.zeros_like(s))
 
     if zero_noise.any():
         eta = torch.where(zero_noise.unsqueeze(-1), s, eta)
-        deta = torch.where(zero_noise.unsqueeze(-1), torch.ones_like(s), deta)
         keep = torch.where(zero_noise.unsqueeze(-1), torch.ones_like(keep), keep)
 
     # Exact spectral projection: A_hat = A @ (V diag(eta / s) V^H)
-    ratios = torch.where(s > 1e-30, eta / s.clamp(min=1e-30), torch.zeros_like(s))
+    ratios = torch.where(s > eps_s, eta / s.clamp(min=eps_s), torch.zeros_like(s))
     P = torch.matmul(V * ratios.unsqueeze(-2), V.conj().transpose(-2, -1))
     A_hat = torch.matmul(A_flat, P)
-
-    # Exact complex Stein divergence [B]
-    div = deta.sum(dim=-1) + float(2 * m - 2 * n + 1) * ratios.sum(dim=-1)
-    if n > 1:
-        iu = torch.triu_indices(n, n, offset=1, device=dev)
-        s_i, s_j = s[:, iu[0]], s[:, iu[1]]
-        e_i, e_j = eta[:, iu[0]], eta[:, iu[1]]
-        d_i = deta[:, iu[0]]
-        denom = s_i * s_i - s_j * s_j
-        num = s_i * e_i - s_j * e_j
-        safe_denom = torch.where(denom.abs() > 1e-30, denom, torch.ones_like(denom))
-        limit = torch.where(s_i > 1e-30, (e_i + s_i * d_i) / (2.0 * s_i).clamp(min=1e-30), torch.zeros_like(s_i))
-        pair = torch.where(denom.abs() > 1e-12 * (s_i * s_i).clamp(min=1e-30), num / safe_denom, limit)
-        div = div + 4.0 * pair.sum(dim=-1)
-
-    alpha = (div / float(2 * m * n)).clamp(min=0.0, max=1.0)
     rank = keep.sum(dim=-1)
+
+    if compute_div:
+        deta = torch.where(keep, (y ** 4 - (1.0 - beta) ** 2) / (y * y * sq).clamp(min=eps_s), torch.zeros_like(s))
+        if max_deriv is not None:
+            deta = deta.clamp(max=float(max_deriv))
+        if zero_noise.any():
+            deta = torch.where(zero_noise.unsqueeze(-1), torch.ones_like(s), deta)
+
+        # Exact complex Stein divergence [B]
+        div = deta.sum(dim=-1) + float(2 * m - 2 * n + 1) * ratios.sum(dim=-1)
+        if n > 1:
+            iu = torch.triu_indices(n, n, offset=1, device=dev)
+            s_i, s_j = s[:, iu[0]], s[:, iu[1]]
+            e_i, e_j = eta[:, iu[0]], eta[:, iu[1]]
+            d_i = deta[:, iu[0]]
+            denom = s_i * s_i - s_j * s_j
+            num = s_i * e_i - s_j * e_j
+            safe_denom = torch.where(denom.abs() > eps_s, denom, torch.ones_like(denom))
+            limit = torch.where(s_i > eps_s, (e_i + s_i * d_i) / (2.0 * s_i).clamp(min=eps_s), torch.zeros_like(s_i))
+            rel_tol = 1e-12 if use_fp64 else 1e-6
+            pair = torch.where(denom.abs() > rel_tol * (s_i * s_i).clamp(min=eps_s), num / safe_denom, limit)
+            div = div + 4.0 * pair.sum(dim=-1)
+        alpha = (div / float(2 * m * n)).clamp(min=0.0, max=1.0)
+    else:
+        alpha = torch.zeros((B,), dtype=r_dt, device=dev)
 
     Y_hat = A_hat.reshape(*batch_shape, m, n).to(orig_dtype)
     if transposed:
@@ -201,6 +213,8 @@ def llr_gd_denoise_and_div_torch(
     g_map: torch.Tensor | None = None,
     edge_eps: float = 1e-3,
     max_deriv: float | None = 50.0,
+    use_fp64: bool = True,
+    compute_div: bool = True,
 ) -> tuple[torch.Tensor, float, float]:
     """Non-overlapping cycle-spun Locally Low-Rank (LLR) Complex GD denoiser + exact divergence.
 
@@ -254,7 +268,12 @@ def llr_gd_denoise_and_div_torch(
     patches = x_p.reshape(nh, P, nw, P, T).permute(0, 2, 1, 3, 4).reshape(nh * nw, P * P, T)
 
     patches_hat, alphas, ranks = complex_gd_shrink_and_div_torch(
-        patches, noise_var=noise_var, edge_eps=edge_eps, max_deriv=max_deriv
+        patches,
+        noise_var=noise_var,
+        edge_eps=edge_eps,
+        max_deriv=max_deriv,
+        use_fp64=use_fp64,
+        compute_div=compute_div,
     )
 
     x_p_hat = patches_hat.reshape(nh, nw, P, P, T).permute(0, 2, 1, 3, 4).reshape(Hp, Wp, T)

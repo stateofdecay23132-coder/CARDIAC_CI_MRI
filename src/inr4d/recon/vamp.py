@@ -329,7 +329,15 @@ def llr_gd_pocs_recon(
     for _ in range(max_iter):
         grad = op.normal(z) - Ahy
         sh = (int(rng.integers(0, patch_size)), int(rng.integers(0, patch_size)))
-        x_next, _, _ = llr_gd_denoise_and_div_torch(z - step * grad, noise_var=v_eff, patch_size=patch_size, shift=sh, g_map=g_map)
+        x_next, _, _ = llr_gd_denoise_and_div_torch(
+            z - step * grad,
+            noise_var=v_eff,
+            patch_size=patch_size,
+            shift=sh,
+            g_map=g_map,
+            use_fp64=False,
+            compute_div=False,
+        )
         t_next = 0.5 * (1.0 + math.sqrt(1.0 + 4.0 * t_fista * t_fista))
         z = x_next + ((t_fista - 1.0) / t_next) * (x_next - x)
         x = x_next
@@ -422,48 +430,48 @@ def _llr_svt_or_sure_torch(
 
     Hp, Wp, _ = x_p.shape
     nh, nw = Hp // P, Wp // P
-    patches = x_p.reshape(nh, P, nw, P, T).permute(0, 2, 1, 3, 4).reshape(nh * nw, P * P, T).to(torch.complex128)
+    # Use complex64/float32 for ~32x faster batched eigh throughput on Turing/T4 GPUs
+    patches = x_p.reshape(nh, P, nw, P, T).permute(0, 2, 1, 3, 4).reshape(nh * nw, P * P, T).to(torch.complex64)
     B, m, n = patches.shape
 
     G = torch.matmul(patches.conj().transpose(-2, -1), patches)
     eigvals, V = torch.linalg.eigh(G)
     eigvals = torch.flip(eigvals, dims=[-1]).clamp(min=0.0)
     V = torch.flip(V, dims=[-1])
-    s = torch.sqrt(eigvals)                                    # [B, n]
+    s = torch.sqrt(eigvals)                                    # [B, n] float32
 
     if lam is not None:
         eta = (s - float(lam)).clamp(min=0.0)
     else:
-        # Complex SURE-SVT (Candes-Singlong-Trzasko 2013): grid-search optimal threshold per patch minimising SURE
+        # Complex SURE-SVT (Candes-Singlong-Trzasko 2013): grid-search optimal threshold per patch in float32
         v = max(float(noise_var or 1.0), 1e-12)
-        # Candidate thresholds spanning [0.1, 2.5] * sqrt(m * v)
         tau_scale = math.sqrt(float(m) * v)
-        grid = torch.linspace(0.15, 2.2, 24, dtype=torch.float64, device=patches.device) * tau_scale  # [G]
-        best_sure = torch.full((B,), float("inf"), dtype=torch.float64, device=patches.device)
+        grid = torch.linspace(0.15, 2.2, 24, dtype=torch.float32, device=patches.device) * tau_scale
+        best_sure = torch.full((B,), float("inf"), dtype=torch.float32, device=patches.device)
         best_eta = s.clone()
-        iu = torch.triu_indices(n, n, offset=1, device=patches.device)
-        s_i, s_j = s[:, iu[0]], s[:, iu[1]]
-        denom = s_i * s_i - s_j * s_j
-        safe_d = torch.where(denom.abs() > 1e-24, denom, torch.ones_like(denom))
+        s_safe = s.clamp(min=1e-12)
+        s_pos = s > 1e-12
+        if n > 1:
+            iu = torch.triu_indices(n, n, offset=1, device=patches.device)
+            s_i, s_j = s[:, iu[0]], s[:, iu[1]]
+            denom = s_i * s_i - s_j * s_j
+            valid_pair = denom.abs() > 1e-6 * (s_i * s_i).clamp(min=1e-12)
+            inv_denom = torch.where(valid_pair, 1.0 / torch.where(valid_pair, denom, torch.ones_like(denom)), torch.zeros_like(denom))
         for thr in grid:
             et = (s - thr).clamp(min=0.0)
-            act = (s > thr).to(torch.float64)
-            # SURE(thr) = -m*n*v + ||eta - s||^2 + v * div_R(SVT_thr)
-            # Note: in complex CN(0, v), real/imag variance is v/2 -> SURE penalty is 2*(v/2)*div_R = v * div_R
-            ratios = torch.where(s > 1e-30, et / s.clamp(min=1e-30), torch.zeros_like(s))
-            div = act.sum(dim=-1) + float(2 * m - 2 * n + 1) * ratios.sum(dim=-1)
+            act = (s > thr).to(torch.float32)
+            ratios_g = torch.where(s_pos, et / s_safe, torch.zeros_like(s))
+            div = act.sum(dim=-1) + float(2 * m - 2 * n + 1) * ratios_g.sum(dim=-1)
             if n > 1:
-                e_i, e_j = et[:, iu[0]], et[:, iu[1]]
-                num = s_i * e_i - s_j * e_j
-                pair = torch.where(denom.abs() > 1e-12 * (s_i * s_i).clamp(min=1e-30), num / safe_d, 0.0)
-                div = div + 4.0 * pair.sum(dim=-1)
+                num = s_i * et[:, iu[0]] - s_j * et[:, iu[1]]
+                div = div + 4.0 * (num * inv_denom).sum(dim=-1)
             sure = ((et - s) ** 2).sum(dim=-1) + v * div
             better = sure < best_sure
             best_sure = torch.where(better, sure, best_sure)
             best_eta = torch.where(better.unsqueeze(-1), et, best_eta)
         eta = best_eta
 
-    ratios = torch.where(s > 1e-30, eta / s.clamp(min=1e-30), torch.zeros_like(s))
+    ratios = torch.where(s > 1e-12, eta / s.clamp(min=1e-12), torch.zeros_like(s))
     P_mat = torch.matmul(V * ratios.unsqueeze(-2), V.conj().transpose(-2, -1))
     patches_hat = torch.matmul(patches, P_mat).to(x.dtype)
 
@@ -676,8 +684,8 @@ def kt_pca_multicoil_recon(
         k_train = y_t
     img_train = (s_t.conj().unsqueeze(-1) * ifft2c_torch(k_train, dims=(-3, -2))).sum(dim=0)  # [H, W, T]
 
-    # Temporal PCA via T x T covariance of ACS training images
-    M_tr = img_train.reshape(H * W, T).to(torch.complex128)
+    # Temporal PCA via T x T covariance of ACS training images (complex64 for fast T4 throughput)
+    M_tr = img_train.reshape(H * W, T).to(torch.complex64)
     G_tr = M_tr.conj().T @ M_tr
     eigvals, V = torch.linalg.eigh(G_tr)
     eigvals = torch.flip(eigvals, dims=[0]).clamp(min=0.0)

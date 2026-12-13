@@ -98,7 +98,7 @@ def prewhiten_multicoil_kspace(
     eigvals = np.maximum(eigvals, 1e-8 * tr_mean)
     W_mat = (U * (1.0 / np.sqrt(eigvals))) @ U.conj().T
 
-    k_white = np.einsum("ij,jhwt->ihwt", W_mat, k)
+    k_white = (W_mat @ k.reshape(C, -1)).reshape(C, H, W, T)
 
     # Critical Siemens/ISMRMRD safeguard: when noise_samples comes from a separate noise prescan,
     # its ADC receiver gain / dwell time can differ by 3-10x from the imaging readout!
@@ -528,11 +528,14 @@ def simulate_realistic_multicoil(
         fg = mag > np.percentile(mag, 70)
         sig_rms = float(np.sqrt(np.mean(mag[fg] ** 2))) if np.any(fg) else float(np.sqrt(np.mean(mag ** 2)))
     sigma_w = sig_rms * (10.0 ** (-float(snr_db) / 20.0))
-    z_iid = (rng.normal(0.0, 1.0, k_clean.shape) + 1j * rng.normal(0.0, 1.0, k_clean.shape)) * (sigma_w / math.sqrt(2.0))
+    z_iid = (
+        rng.normal(0.0, 1.0, k_clean.shape).astype(np.float32)
+        + 1j * rng.normal(0.0, 1.0, k_clean.shape).astype(np.float32)
+    ) * np.float32(sigma_w / math.sqrt(2.0))
     if coil_corr > 1e-6 and n_coils > 1:
         psi = _build_coil_noise_cov(n_coils, coil_corr=coil_corr, rng=rng)
-        L = np.linalg.cholesky(psi.astype(np.complex128))
-        noise = np.einsum("ij,jhwt->ihwt", L, z_iid)
+        L = np.linalg.cholesky(psi.astype(np.complex128)).astype(np.complex64)
+        noise = (L @ z_iid.reshape(n_coils, -1)).reshape(k_clean.shape)
     else:
         noise = z_iid
     k_noisy = (k_clean + noise).astype(np.complex64)

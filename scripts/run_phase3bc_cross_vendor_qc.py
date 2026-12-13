@@ -85,7 +85,7 @@ from scripts.build_phase2_publication_tables import bootstrap_ci, holm_bonferron
 
 FORBIDDEN_TEST_IDS = {"patient051"}  # Hard stop rule: never include tuning patient051 in held-out test splits!
 
-CONGENITAL_SHUNT_CODES = {"TOF", "TR", "CIA", "ASD", "FALLOT"}
+CONGENITAL_SHUNT_CODES = {"TOF", "TR", "TRI", "CIA", "ASD", "FALL", "FALLOT"}
 
 REGIME_SPECS = {
     "full_1x_snr20": {"r_target": 1.0, "snr_db": 20.0, "oracle_c": 0.20},
@@ -129,7 +129,7 @@ def norm_vendor(v: str) -> str:
 def _is_congenital_shunt(pathology: str) -> bool:
     up = (pathology or "").strip().upper()
     tokens = set(up.replace("/", " ").replace("-", " ").replace(",", " ").split())
-    if tokens & {"TOF", "TR", "CIA", "ASD"}:
+    if tokens & {"TOF", "TR", "TRI", "CIA", "ASD", "FALL", "FALLOT"}:
         return True
     return any(phrase in up for phrase in ("FALLOT", "TRICUSPID", "INTER-ATRIAL", "SHUNT"))
 
@@ -708,7 +708,7 @@ def _process_one_patient(task: dict) -> dict:
     return rec
 
 
-def _gpu_shard_worker(gpu_id: int, tasks: list[dict], out_q: mp.Queue) -> None:
+def _gpu_shard_worker(gpu_id: int, tasks: list[dict], out_q: mp.Queue, deadline_ts: float = 0.0) -> None:
     """Dedicated single-GPU shard worker pinned strictly to `cuda:{gpu_id}` with persistent nnU-Net model."""
     os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
     torch.cuda.set_device(gpu_id)
@@ -718,6 +718,9 @@ def _gpu_shard_worker(gpu_id: int, tasks: list[dict], out_q: mp.Queue) -> None:
         if tasks:
             model = load_nnunet_acdc_2d(checkpoint_path=tasks[0]["nnunet_ckpt"], device=dev_str)
         for t in tasks:
+            if deadline_ts > 0.0 and time.time() >= deadline_ts:
+                out_q.put(("timeout", gpu_id, None))
+                break
             t_local = dict(t)
             t_local["device"] = dev_str
             t_local["_cached_model"] = model
@@ -1341,6 +1344,7 @@ def main():
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     p.add_argument("--workers", type=int, default=0, help="Parallel GPU workers (0=auto: 2 on dual-GPU CUDA, else 1)")
     p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--max-minutes", type=float, default=0.0, help="Graceful time budget in minutes (0=unlimited; stops cleanly and builds reports)")
     p.add_argument("--reanalyze-only", action="store_true", help="Rebuild tables/QC/figures from existing raw JSON in 2s")
     a = p.parse_args()
 
@@ -1452,6 +1456,7 @@ def main():
             flush=True,
         )
 
+    deadline_ts = (t_start + float(a.max_minutes) * 60.0) if a.max_minutes > 0.0 else 0.0
     if workers > 1 and n_gpus >= 2 and len(pending_tasks) > 1:
         ctx = mp.get_context("spawn")
         out_q = ctx.Queue()
@@ -1461,7 +1466,7 @@ def main():
         for gpu_id, shard in enumerate(shards):
             if not shard:
                 continue
-            pr = ctx.Process(target=_gpu_shard_worker, args=(gpu_id, shard, out_q))
+            pr = ctx.Process(target=_gpu_shard_worker, args=(gpu_id, shard, out_q, deadline_ts))
             pr.start()
             procs.append(pr)
         active = len(procs)
@@ -1472,6 +1477,8 @@ def main():
                 _log_done(payload)
             elif status == "skip":
                 print(f"  !! skipped corrupt case {payload}: {extra}", flush=True)
+            elif status == "timeout":
+                print(f"  -- GPU {payload} reached --max-minutes={a.max_minutes:.1f}; stopping gracefully and building reports.", flush=True)
             elif status == "err":
                 err_msg = f"Worker failed on {payload}:\n{extra}"
                 print(err_msg, flush=True)
@@ -1484,6 +1491,9 @@ def main():
     else:
         cached_m = load_nnunet_acdc_2d(checkpoint_path=nnunet_ckpt, device=a.device) if pending_tasks else None
         for t in pending_tasks:
+            if deadline_ts > 0.0 and time.time() >= deadline_ts:
+                print(f"  -- Reached --max-minutes={a.max_minutes:.1f}; stopping gracefully and building reports.", flush=True)
+                break
             t["_cached_model"] = cached_m
             try:
                 rec = _process_one_patient(t)

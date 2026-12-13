@@ -136,13 +136,18 @@ def test_shunt_classifier_no_false_substring_match():
     from scripts.run_phase3bc_cross_vendor_qc import _is_congenital_shunt
 
     assert _is_congenital_shunt("TOF")
+    assert _is_congenital_shunt("FALL")
     assert _is_congenital_shunt("TR")
+    assert _is_congenital_shunt("TRI")
     assert _is_congenital_shunt("CIA")
     assert _is_congenital_shunt("ASD")
     assert not _is_congenital_shunt("HCM")
     assert not _is_congenital_shunt("HYPERTROPHIC")
     assert not _is_congenital_shunt("CONTROL")
     assert not _is_congenital_shunt("DCM")
+    assert not _is_congenital_shunt("ARR")
+    assert not _is_congenital_shunt("LV")
+    assert not _is_congenital_shunt("RV")
 
 
 def test_compute_auprc_tie_order_invariance():
