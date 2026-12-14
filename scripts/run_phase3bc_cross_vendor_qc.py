@@ -34,6 +34,7 @@ import json
 import math
 import multiprocessing as mp
 import os
+import queue
 import time
 import traceback
 from collections import Counter
@@ -712,18 +713,21 @@ def _process_one_patient(task: dict) -> dict:
     return rec
 
 
-def _gpu_shard_worker(gpu_id: int, tasks: list[dict], out_q: mp.Queue, deadline_ts: float = 0.0) -> None:
-    """Dedicated single-GPU shard worker pinned strictly to `cuda:{gpu_id}` with persistent nnU-Net model."""
+def _gpu_shard_worker(gpu_id: int, task_q: mp.Queue, out_q: mp.Queue, nnunet_ckpt: str, deadline_ts: float = 0.0) -> None:
+    """Dedicated single-GPU worker pinned strictly to `cuda:{gpu_id}` pulling dynamically from shared queue."""
     os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
     torch.cuda.set_device(gpu_id)
     dev_str = f"cuda:{gpu_id}"
     model = None
     try:
-        if tasks:
-            model = load_nnunet_acdc_2d(checkpoint_path=tasks[0]["nnunet_ckpt"], device=dev_str)
-        for t in tasks:
+        model = load_nnunet_acdc_2d(checkpoint_path=nnunet_ckpt, device=dev_str)
+        while True:
             if deadline_ts > 0.0 and time.time() >= deadline_ts:
                 out_q.put(("timeout", gpu_id, None))
+                break
+            try:
+                t = task_q.get_nowait()
+            except queue.Empty:
                 break
             t_local = dict(t)
             t_local["device"] = dev_str
@@ -735,7 +739,7 @@ def _gpu_shard_worker(gpu_id: int, tasks: list[dict], out_q: mp.Queue, deadline_
                 # Skip single corrupt/mismatched clinical NIfTI without aborting the cohort
                 out_q.put(("skip", t["item"]["case_id"], str(exc)))
     except Exception:
-        out_q.put(("err", tasks[0]["item"]["case_id"] if tasks else "worker", traceback.format_exc()))
+        out_q.put(("err", f"gpu:{gpu_id}", traceback.format_exc()))
     finally:
         del model
         if torch.cuda.is_available():
@@ -876,7 +880,13 @@ def _roc_points(scores: np.ndarray, labels: np.ndarray) -> tuple[np.ndarray, np.
 def _plot_phase3c_qc_figure(qc_stats: dict, records: list[dict], primary_regime: str, out_path: str) -> None:
     """300-DPI 3-panel Stage 3C QC figure: ROC (DeLong CI), Calibration Reliability, Congenital Shunt Ablation."""
     reg_block = qc_stats.get("regimes", {}).get(primary_regime, {})
-    ev = reg_block.get("events", {}).get("ef_gt_5pp", {})
+    events = reg_block.get("events", {})
+    ev_key = "dice_lt_0p80" if "dice_lt_0p80" in events else "ef_gt_5pp"
+    ev = events.get(ev_key, {})
+    if ev_key == "dice_lt_0p80" and "nested_3sig" not in ev:
+        ev_key = "ef_gt_5pp"
+        ev = events.get(ev_key, {})
+    ev_lbl = "Dice < 0.80" if ev_key == "dice_lt_0p80" else "|ΔEF|>5pp"
     if not ev or "nested_3sig" not in ev:
         return
 
@@ -901,7 +911,7 @@ def _plot_phase3c_qc_figure(qc_stats: dict, records: list[dict], primary_regime:
     ax0.plot([0, 1], [0, 1], "k--", lw=0.8, alpha=0.4)
     ax0.set_xlabel("False Positive Rate (1 − Specificity)", fontsize=8.5)
     ax0.set_ylabel("True Positive Rate (Sensitivity)", fontsize=8.5)
-    ax0.set_title(f"(a) Single-Solver QC ROC ({primary_regime.replace('_snr20', '')}, |ΔEF|>5pp)", fontsize=8.8, fontweight="bold")
+    ax0.set_title(f"(a) Single-Solver QC ROC ({primary_regime.replace('_snr20', '')}, {ev_lbl})", fontsize=8.8, fontweight="bold")
     ax0.legend(fontsize=6.2, loc="lower right", frameon=True, framealpha=0.92)
     ax0.grid(alpha=0.25)
 
@@ -924,7 +934,7 @@ def _plot_phase3c_qc_figure(qc_stats: dict, records: list[dict], primary_regime:
     ax1.set_xlim(-0.04, 1.04)
     ax1.set_ylim(-0.06, 1.10)
     ax1.set_xlabel("Predicted Failure Probability", fontsize=8.5)
-    ax1.set_ylabel("Observed Failure Rate (|ΔEF|>5pp)", fontsize=8.5)
+    ax1.set_ylabel(f"Observed Failure Rate ({ev_lbl})", fontsize=8.5)
     ax1.set_title("(b) Out-of-Fold Probability Calibration", fontsize=8.8, fontweight="bold")
     ax1.legend(fontsize=7.2, loc="lower right", frameon=True)
     ax1.grid(alpha=0.25)
@@ -944,14 +954,14 @@ def _plot_phase3c_qc_figure(qc_stats: dict, records: list[dict], primary_regime:
         fp_ns = shunt_ab.get("nonshunt_false_flag_pct", float("nan"))
         fp_sh = shunt_ab.get("shunt_false_flag_pct", float("nan"))
         ymax_b = max(max(sh_vals), max(ns_vals), 0.30)
-        ax2.set_ylim(0.0, ymax_b * 1.32)
+        ax2.set_ylim(-0.12, ymax_b * 1.35)
         ax2.text(
             0.5, 0.96,
             f"False-flag rate (true |ΔEF|≤5pp):\nNon-Shunt: {fp_ns:.1f}% vs Shunt: {fp_sh:.1f}%",
             transform=ax2.transAxes, ha="center", va="top", fontsize=7.2,
             bbox=dict(boxstyle="round,pad=0.25", fc="white", ec="#CCC", alpha=0.95),
         )
-        ax2.legend(fontsize=6.8, loc="lower right")
+        ax2.legend(fontsize=6.8, loc="lower center", frameon=True, framealpha=0.95)
     else:
         ax2.text(0.5, 0.5, "No congenital shunt cases\nin this subset", ha="center", va="center", fontsize=8.5)
     ax2.set_ylabel("|SV_LV − SV_RV| / max(SV_LV, SV_RV)", fontsize=8.2)
@@ -1505,14 +1515,14 @@ def main():
     deadline_ts = (t_start + float(a.max_minutes) * 60.0) if a.max_minutes > 0.0 else 0.0
     if workers > 1 and n_gpus >= 2 and len(pending_tasks) > 1:
         ctx = mp.get_context("spawn")
+        task_q = ctx.Queue()
         out_q = ctx.Queue()
+        for t in pending_tasks:
+            task_q.put(t)
         n_w = min(workers, n_gpus)
-        shards = [pending_tasks[w::n_w] for w in range(n_w)]
         procs = []
-        for gpu_id, shard in enumerate(shards):
-            if not shard:
-                continue
-            pr = ctx.Process(target=_gpu_shard_worker, args=(gpu_id, shard, out_q, deadline_ts))
+        for gpu_id in range(n_w):
+            pr = ctx.Process(target=_gpu_shard_worker, args=(gpu_id, task_q, out_q, nnunet_ckpt, deadline_ts))
             pr.start()
             procs.append(pr)
         active = len(procs)

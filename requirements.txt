@@ -6,5 +6,6 @@ nibabel>=5.0
 scikit-image>=0.21
 matplotlib>=3.7
 pillow>=9.5
+h5py>=3.10
 # tests
 pytest>=7.0
