@@ -148,8 +148,15 @@ def complex_gd_shrink_and_div_torch(
         v = torch.full((B,), float(noise_var), dtype=r_dt, device=dev)
 
     # Exact Hermitian Gram matrix G = A^H A [B, n, n] — avoids tall U allocation
+    # Note: CUDA cuSOLVER batched eigh drops out of fast warp-level Jacobi for n > 32 (~5x slower on T4);
+    # offloading tiny [B, n, n] matrices to CPU LAPACK when n > 32 avoids the cuSOLVER cliff cleanly.
     G = torch.matmul(A_flat.conj().transpose(-2, -1), A_flat)
-    eigvals, V = torch.linalg.eigh(G)                          # ascending real eigenvalues [B, n]
+    if G.is_cuda and n > 32:
+        eigvals_cpu, V_cpu = torch.linalg.eigh(G.cpu())
+        eigvals = eigvals_cpu.to(dev)
+        V = V_cpu.to(dev)
+    else:
+        eigvals, V = torch.linalg.eigh(G)                      # ascending real eigenvalues [B, n]
     eigvals = torch.flip(eigvals, dims=[-1]).clamp(min=0.0)
     V = torch.flip(V, dims=[-1])
     s = torch.sqrt(eigvals)                                    # [B, n]

@@ -223,3 +223,34 @@ def test_shared_warm_start_is_bit_exact_and_immutable():
         )
         np.testing.assert_array_equal(got, ref)
         assert torch.equal(warm, orig)
+
+
+def test_nested_cv_threshold_isolation_no_oof_leakage():
+    from inr4d.clinical.qc_audit import _stratified_kfold_indices
+
+    rng = np.random.default_rng(7)
+    y = np.arange(50) < 15
+    X = rng.normal(size=(50, 3)) + 1.0 * y[:, None]
+    val0 = _stratified_kfold_indices(y, n_splits=5, seed=42)[0]
+    res_a = nested_cv_qc_audit(X, y, ["r_myo", "fg_entropy", "dc_residual"], n_outer=5, seed=42)
+    X_pert = X.copy()
+    X_pert[val0] *= 1000.0
+    res_b = nested_cv_qc_audit(X_pert, y, ["r_myo", "fg_entropy", "dc_residual"], n_outer=5, seed=42)
+    assert res_a["n_outer_used"] == 5
+    for key in ("op_spec95", "op_spec90"):
+        assert len(res_a[key]["thresholds"]) == 5
+        assert res_a[key]["thresholds"][0] == pytest.approx(res_b[key]["thresholds"][0], abs=1e-12)
+
+
+def test_acdc_root_rejected_and_zero_edv_returns_nan_ef():
+    from inr4d.clinical.biomarkers import compute_cycle_volumes
+    from scripts.run_phase3bc_cross_vendor_qc import _discover_cases
+
+    with pytest.raises(ValueError, match="fold_0"):
+        _discover_cases(None, "data/acdc", per_vendor=20, max_cases=80, seed=42)
+
+    # Collapsed Zero-Filled mask (lv_edv == 0) must return NaN EF, never ~1e8
+    empty_4d = np.zeros((16, 16, 4, 6), dtype=np.uint8)
+    empty_4d[4:6, 4:6, 1, 2] = 3  # only ES has LV voxels, ED=0 has 0
+    bm = compute_cycle_volumes(empty_4d, (1.5, 1.5, 8.0), ed_idx=0, es_idx=2)
+    assert np.isnan(bm["lv_ef_pct"])

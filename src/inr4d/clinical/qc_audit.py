@@ -248,7 +248,20 @@ def nested_cv_qc_audit(
     outer_folds = _stratified_kfold_indices(y, n_splits=n_outer, seed=seed)
     oof_probs = np.full(n, float("nan"), dtype=np.float64)
     oof_eq = np.full(n, float("nan"), dtype=np.float64)
+    oof_pred95 = np.zeros(n, dtype=bool)
+    oof_pred90 = np.zeros(n, dtype=bool)
+    thrs_95: list[float] = []
+    thrs_90: list[float] = []
     fold_weights = []
+
+    def _standardize_pair(X_tr_in: np.ndarray, X_va_in: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        med_in = np.nanmedian(X_tr_in, axis=0)
+        med_in = np.where(np.isfinite(med_in), med_in, 0.0)
+        tr_imp = np.where(np.isfinite(X_tr_in), X_tr_in, med_in[None, :])
+        va_imp = np.where(np.isfinite(X_va_in), X_va_in, med_in[None, :])
+        mu_in = tr_imp.mean(axis=0)
+        sd_in = np.maximum(tr_imp.std(axis=0), 1e-8)
+        return (tr_imp - mu_in) / sd_in, (va_imp - mu_in) / sd_in
 
     for f_i, val_idx in enumerate(outer_folds):
         trn_mask = np.ones(n, dtype=bool)
@@ -259,19 +272,12 @@ def nested_cv_qc_audit(
         X_va_raw = X_arr[val_idx]
 
         # Strict training-fold imputation & standardization
-        med = np.nanmedian(X_tr_raw, axis=0)
-        med = np.where(np.isfinite(med), med, 0.0)
-        X_tr = np.where(np.isfinite(X_tr_raw), X_tr_raw, med[None, :])
-        X_va = np.where(np.isfinite(X_va_raw), X_va_raw, med[None, :])
-        mu = X_tr.mean(axis=0)
-        sd = np.maximum(X_tr.std(axis=0), 1e-8)
-        Z_tr = (X_tr - mu) / sd
-        Z_va = (X_va - mu) / sd
+        Z_tr, Z_va = _standardize_pair(X_tr_raw, X_va_raw)
 
         # Equal-weight z-score baseline (strictly standardized on training fold!)
         oof_eq[val_idx] = Z_va.mean(axis=1)
 
-        # Inner CV to pick C (only if >=3 positives in training fold)
+        # Inner CV to pick C (strictly standardizing inside each inner training split!)
         best_c = 0.5
         if int(y_tr.sum()) >= 3 and int((~y_tr).sum()) >= 3:
             in_folds = _stratified_kfold_indices(y_tr, n_splits=3, seed=seed + 100 + f_i)
@@ -281,8 +287,9 @@ def nested_cv_qc_audit(
                 for iv in in_folds:
                     im = np.ones(len(y_tr), dtype=bool)
                     im[iv] = False
-                    b_in, b0_in = _fit_l2_logistic(Z_tr[im], y_tr[im], c_reg=c_val, balanced=False)
-                    in_oof[iv] = expit(Z_tr[iv] @ b_in + b0_in)
+                    Z_in_tr, Z_in_va = _standardize_pair(X_tr_raw[im], X_tr_raw[iv])
+                    b_in, b0_in = _fit_l2_logistic(Z_in_tr, y_tr[im], c_reg=c_val, balanced=False)
+                    in_oof[iv] = expit(Z_in_va @ b_in + b0_in)
                 auc_c = delong_roc_ci(in_oof, y_tr)["auroc"]
                 if np.isfinite(auc_c) and auc_c > best_auc:
                     best_auc = auc_c
@@ -290,8 +297,32 @@ def nested_cv_qc_audit(
 
         # Fit unweighted logistic regression so predicted probabilities are calibrated to true base rate
         beta, b0 = _fit_l2_logistic(Z_tr, y_tr, c_reg=best_c, balanced=False)
-        oof_probs[val_idx] = expit(Z_va @ beta + b0)
+        p_tr = expit(Z_tr @ beta + b0)
+        p_va = expit(Z_va @ beta + b0)
+        oof_probs[val_idx] = p_va
         fold_weights.append(beta)
+
+        # Select operating thresholds STRICTLY on training fold (zero OOF threshold leakage!)
+        t95 = operating_point_metrics(p_tr, y_tr, target_spec=0.95)["threshold"]
+        t90 = operating_point_metrics(p_tr, y_tr, target_spec=0.90)["threshold"]
+        thrs_95.append(float(t95))
+        thrs_90.append(float(t90))
+        oof_pred95[val_idx] = p_va >= t95
+        oof_pred90[val_idx] = p_va >= t90
+
+    def _agg_op(preds: np.ndarray, thrs: list[float]) -> dict[str, Any]:
+        tp = int(np.sum(preds & y))
+        fp = int(np.sum(preds & (~y)))
+        tn = int(np.sum((~preds) & (~y)))
+        fn = int(np.sum((~preds) & y))
+        return {
+            "threshold": float(np.nanmedian(thrs)) if thrs else float("nan"),
+            "thresholds": thrs,
+            "sens": float(tp / float(max(tp + fn, 1))),
+            "spec": float(tn / float(max(tn + fp, 1))),
+            "ppv": float(tp / float(tp + fp)) if (tp + fp) > 0 else float("nan"),
+            "npv": float(tn / float(tn + fn)) if (tn + fn) > 0 else float("nan"),
+        }
 
     dl = delong_roc_ci(oof_probs, y)
     dl_eq = delong_roc_ci(oof_eq, y)
@@ -301,6 +332,7 @@ def nested_cv_qc_audit(
     return {
         "n_total": int(n),
         "n_fail": int(n_pos),
+        "n_outer_used": len(outer_folds),
         "fail_rate_pct": round(100.0 * n_pos / float(n), 2),
         "oof_probs": oof_probs.tolist(),
         "oof_zscore_equal": oof_eq.tolist(),
@@ -308,8 +340,8 @@ def nested_cv_qc_audit(
         "delong_equal_zscore": dl_eq,
         "auprc": compute_auprc(oof_probs, y),
         "auprc_equal_zscore": compute_auprc(oof_eq, y),
-        "op_spec95": operating_point_metrics(oof_probs, y, target_spec=0.95),
-        "op_spec90": operating_point_metrics(oof_probs, y, target_spec=0.90),
+        "op_spec95": _agg_op(oof_pred95, thrs_95),
+        "op_spec90": _agg_op(oof_pred90, thrs_90),
         "ece": ece,
         "calibration_bins": cal_bins,
         "mean_weights": {fn: round(float(w), 4) for fn, w in zip(feature_names, mean_w)},

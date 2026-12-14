@@ -445,7 +445,12 @@ def _llr_svt_or_sure_torch(
     B, m, n = patches.shape
 
     G = torch.matmul(patches.conj().transpose(-2, -1), patches)
-    eigvals, V = torch.linalg.eigh(G)
+    if G.is_cuda and n > 32:
+        eigvals_cpu, V_cpu = torch.linalg.eigh(G.cpu())
+        eigvals = eigvals_cpu.to(patches.device)
+        V = V_cpu.to(patches.device)
+    else:
+        eigvals, V = torch.linalg.eigh(G)
     eigvals = torch.flip(eigvals, dims=[-1]).clamp(min=0.0)
     V = torch.flip(V, dims=[-1])
     s = torch.sqrt(eigvals)                                    # [B, n] float32

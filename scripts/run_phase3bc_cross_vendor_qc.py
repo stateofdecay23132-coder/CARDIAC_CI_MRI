@@ -229,49 +229,30 @@ def _discover_cases(
                 "mnms_case": c.__dict__,
             })
 
-    if acdc_root and os.path.isdir(acdc_root):
-        pdirs = P.find_patients(acdc_root)
-        valid_acdc = []
-        for pd in pdirs:
-            pid = P.patient_name(pd)
-            if pid in FORBIDDEN_TEST_IDS:
-                continue  # Hard rule: patient051 NEVER enters held-out test splits!
-            labs = S.load_labels(pd)
-            if len(labs) < 2:
-                continue
-            info = S.read_info(pd)
-            valid_acdc.append({
-                "case_id": f"acdc_{pid}",
-                "raw_id": pid,
-                "dataset": "acdc",
-                "vendor": "Siemens_ACDC",
-                "centre": "Dijon",
-                "pathology": str(info.get("Group", "-")),
-                "is_congenital_shunt": False,
-                "acdc_dir": pd,
-            })
-        if valid_acdc:
-            q_acdc = min(len(valid_acdc), per_vendor)
-            pool.extend(valid_acdc[:q_acdc])
+    if acdc_root:
+        raise ValueError(
+            "Phase 3B/3C requires strictly external zero-shot M&Ms-1/2 only "
+            "(ACDC overlaps with pretrained nnU-Net Task027_ACDC fold_0 training set)."
+        )
 
-    if max_cases > 0 and len(pool) > max_cases:
-        # Stratified downsample to exact max_cases preserving vendor proportions
-        by_v: dict[str, list[dict]] = {}
-        for item in pool:
-            by_v.setdefault(item["vendor"], []).append(item)
-        trimmed: list[dict] = []
-        # Round-robin across vendors so rarer vendors keep maximum N
-        idx_v = {v: 0 for v in sorted(by_v)}
-        while len(trimmed) < max_cases:
-            progressed = False
-            for v in sorted(by_v):
-                if idx_v[v] < len(by_v[v]) and len(trimmed) < max_cases:
-                    trimmed.append(by_v[v][idx_v[v]])
-                    idx_v[v] += 1
-                    progressed = True
-            if not progressed:
-                break
-        pool = trimmed
+    # Always interleave vendors round-robin (Canon, GE, Philips, Siemens, ...) so no single
+    # vendor (e.g. 512x512 Canon) front-loads the queue and partial checkpoints stay balanced!
+    by_v: dict[str, list[dict]] = {}
+    for item in pool:
+        by_v.setdefault(item["vendor"], []).append(item)
+    limit = max_cases if (max_cases > 0 and len(pool) > max_cases) else len(pool)
+    interleaved: list[dict] = []
+    idx_v = {v: 0 for v in sorted(by_v)}
+    while len(interleaved) < limit:
+        progressed = False
+        for v in sorted(by_v):
+            if idx_v[v] < len(by_v[v]) and len(interleaved) < limit:
+                interleaved.append(by_v[v][idx_v[v]])
+                idx_v[v] += 1
+                progressed = True
+        if not progressed:
+            break
+    pool = interleaved
 
     # Hard assertion: patient051 NEVER allowed!
     for item in pool:
@@ -452,6 +433,7 @@ def _evaluate_4d_vs_radiologist_gt(
     # 2. Exact 3D anatomical overlap (Dice) & physical 3D surface error (HD95 mm) at ED & ES
     dices = {}
     hd95s = {}
+    n_undefined_hd95 = 0
     for cname, code in (("rv", 1), ("myo", 2), ("lv", 3)):
         ds, hs = [], []
         for fr, gt3 in ((ed_gt, gt_ed), (es_gt, gt_es)):
@@ -461,7 +443,10 @@ def _evaluate_4d_vs_radiologist_gt(
             p_m = pred_4d[..., fr] == code
             cmp = geom_compare(p_m, g_m, spacing=spacing_yxz)
             ds.append(float(cmp["dice"]))
-            hs.append(float(cmp["hd95"]) if np.isfinite(cmp["hd95"]) else 50.0)
+            if np.isfinite(cmp["hd95"]):
+                hs.append(float(cmp["hd95"]))
+            else:
+                n_undefined_hd95 += 1
         dices[cname] = float(np.mean(ds)) if ds else float("nan")
         hd95s[cname] = float(np.mean(hs)) if hs else float("nan")
 
@@ -485,6 +470,7 @@ def _evaluate_4d_vs_radiologist_gt(
         "myo_dice_edes": dices["myo"],
         "lv_dice_edes": dices["lv"],
         "mean_dice_edes": float(np.mean(valid_d)) if valid_d else float("nan"),
+        "n_undefined_hd95": int(n_undefined_hd95),
         "rv_hd95_mm": hd95s["rv"],
         "myo_hd95_mm": hd95s["myo"],
         "lv_hd95_mm": hd95s["lv"],
@@ -611,6 +597,7 @@ def _process_one_patient(task: dict) -> dict:
                     coil_corr=coil_corr,
                     flow_phase_rad=flow_phase_rad,
                     ref_sig_rms=vol_sig_rms,
+                    device=dev,
                 )
                 kw, W_full, _ = prewhiten_multicoil_kspace(k_noisy)
                 del k_noisy
@@ -939,7 +926,7 @@ def _plot_phase3c_qc_figure(qc_stats: dict, records: list[dict], primary_regime:
     ax1.set_xlabel("Predicted Failure Probability", fontsize=8.5)
     ax1.set_ylabel("Observed Failure Rate (|ΔEF|>5pp)", fontsize=8.5)
     ax1.set_title("(b) Out-of-Fold Probability Calibration", fontsize=8.8, fontweight="bold")
-    ax1.legend(fontsize=7.2, loc="upper left", frameon=True)
+    ax1.legend(fontsize=7.2, loc="lower right", frameon=True)
     ax1.grid(alpha=0.25)
 
     # Panel C: Congenital Shunt Ablation (LV-RV SV Mismatch Trap)
@@ -980,18 +967,42 @@ def _plot_phase3c_qc_figure(qc_stats: dict, records: list[dict], primary_regime:
     plt.close(fig)
 
 
-def build_phase3bc_reports(records: list[dict], regimes: list[str], methods: list[str], out_dir: str) -> tuple[dict, dict]:
+def _json_safe(obj: Any) -> Any:
+    """Convert non-finite floats (NaN/Inf) to JSON null (RFC 8259 compliant)."""
+    if isinstance(obj, dict):
+        return {k: _json_safe(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_json_safe(v) for v in obj]
+    if isinstance(obj, (float, np.floating)):
+        fval = float(obj)
+        return fval if math.isfinite(fval) else None
+    if isinstance(obj, np.integer):
+        return int(obj)
+    if isinstance(obj, np.bool_):
+        return bool(obj)
+    return obj
+
+
+def build_phase3bc_reports(
+    records: list[dict],
+    regimes: list[str],
+    methods: list[str],
+    out_dir: str,
+    n_expected: int | None = None,
+) -> tuple[dict, dict]:
     """Build Stage 3B Cross-Vendor Clinical Report + Stage 3C Non-Circular DeLong Physics QC Report."""
     os.makedirs(out_dir, exist_ok=True)
     primary_ref = "llr_gd_fista" if "llr_gd_fista" in methods else methods[-1]
     acc_regs = [r for r in regimes if r != "full_1x_snr20"]
     comparators = [m for m in methods if m != primary_ref]
+    is_complete = (n_expected is None) or (len(records) >= int(n_expected))
 
     # ---------- STAGE 3B: CROSS-VENDOR CLINICAL FIDELITY ----------
-    # Global Holm-Bonferroni family across (comparators x accelerated regimes) on ALL patients
-    global_holm: dict[str, dict[tuple[str, str], float]] = {}
-    for mkey in ("abs_lv_ef_err_auto_pp", "myo_dice_edes", "mean_dice_edes", "mean_hd95_mm"):
-        klist, rps = [], []
+    # ONE unified Global Holm-Bonferroni family across BOTH pre-registered primary endpoints
+    # (`abs_lv_ef_err_auto_pp`, `myo_dice_edes`) x comparators x accelerated regimes (m = 16 for 4x2x2)
+    primary_endpoints = ("abs_lv_ef_err_auto_pp", "myo_dice_edes")
+    pk_list, pr_pvals = [], []
+    for mkey in primary_endpoints:
         for rkey in acc_regs:
             for m in comparators:
                 xr = np.array([r["runs"][rkey]["methods"][primary_ref][mkey] for r in records], dtype=np.float64)
@@ -1002,20 +1013,25 @@ def build_phase3bc_reports(records: list[dict], regimes: list[str], methods: lis
                     _, pval = wilcoxon(diff, alternative="two-sided")
                 else:
                     pval = 1.0
-                klist.append((rkey, m))
-                rps.append(float(pval))
-        adj = holm_bonferroni(rps)
-        global_holm[mkey] = {k: p for k, p in zip(klist, adj)}
+                pk_list.append((mkey, rkey, m))
+                pr_pvals.append(float(pval))
+    pr_adj = holm_bonferroni(pr_pvals)
+    global_holm: dict[str, dict[tuple[str, str], float]] = {mk: {} for mk in primary_endpoints}
+    for (mk, rk, m), padj in zip(pk_list, pr_adj):
+        global_holm[mk][(rk, m)] = float(padj)
 
     vendors = sorted({r["vendor"] for r in records})
     datasets = sorted({r["dataset"] for r in records})
+    status_tag = "" if is_complete else f" [PARTIAL {len(records)}/{n_expected} — DO NOT PUBLISH]"
 
     stats_3b: dict[str, Any] = {
+        "complete": bool(is_complete),
         "n_patients": len(records),
+        "n_expected": int(n_expected) if n_expected is not None else len(records),
         "vendors": dict(Counter(r["vendor"] for r in records)),
         "datasets": dict(Counter(r["dataset"] for r in records)),
         "primary_ref": primary_ref,
-        "global_holm_family_size": len(comparators) * len(acc_regs),
+        "global_holm_family_size": len(pk_list),
         "kspace_zero_padding_audit": {},
         "overall": {},
         "by_vendor": {},
@@ -1023,12 +1039,12 @@ def build_phase3bc_reports(records: list[dict], regimes: list[str], methods: lis
     }
 
     md3b: list[str] = [
-        "# Phase 3B: Zero-Shot Cross-Vendor Clinical Validation vs. Radiologist Ground Truth",
+        f"# Phase 3B: Zero-Shot Cross-Vendor Clinical Validation vs. Radiologist Ground Truth{status_tag}",
         "",
         f"- **Cohort (`n = {len(records)}`):** Vendors = `{dict(Counter(r['vendor'] for r in records))}` | Datasets = `{dict(Counter(r['dataset'] for r in records))}` (`patient051` strictly excluded).",
         "- **Anti-Shimron Multi-Coil Forward Model:** Spatiotemporal multi-harmonic pulsatile flow phase $\\phi(x,y,t)$ (matching real OCMR 1.2–1.5× patch SV elevation), 8 Biot–Savart coils, non-diagonal complex coil noise covariance $\\Psi$ ($\\rho = 0.30$, `SNR = 20 dB`), zero-leakage per-slice pre-whitening & Walsh VBC coil estimation.",
         "- **Downstream Evaluator:** Frozen official pretrained `nnU-Net 2D` (`Task027_ACDC`, `98` tensors, `strict=True`, 4-flip TTA) evaluated strictly against **manual radiologist ED/ES labels**.",
-        f"- **Pre-Registered Primary Endpoints:** Cross-vendor `|ΔLV EF| Auto (pp)` and `MYO ED/ES Dice` with ONE Global Holm–Bonferroni family (`m = {len(comparators) * len(acc_regs)}`).",
+        f"- **Pre-Registered Primary Endpoints:** Cross-vendor `|ΔLV EF| Auto (pp)` and `MYO ED/ES Dice` with ONE Global Holm–Bonferroni family (`m = {len(pk_list)}`).",
         "",
         "## Shimron k-Space Support Audit by Vendor",
         "",
@@ -1327,11 +1343,11 @@ def build_phase3bc_reports(records: list[dict], regimes: list[str], methods: lis
     with open(os.path.join(out_dir, "PHASE3B_CROSS_VENDOR_REPORT.md"), "w", encoding="utf-8") as f:
         f.write("\n".join(md3b))
     with open(os.path.join(out_dir, "phase3b_cross_vendor_stats.json"), "w", encoding="utf-8") as f:
-        json.dump(stats_3b, f, indent=2)
+        json.dump(_json_safe(stats_3b), f, indent=2, allow_nan=False)
     with open(os.path.join(out_dir, "PHASE3C_PHYSICS_QC_REPORT.md"), "w", encoding="utf-8") as f:
         f.write("\n".join(md3c))
     with open(os.path.join(out_dir, "phase3c_qc_stats.json"), "w", encoding="utf-8") as f:
-        json.dump(qc_stats, f, indent=2)
+        json.dump(_json_safe(qc_stats), f, indent=2, allow_nan=False)
 
     # 300-DPI Publication Figures
     _plot_phase3b_figure(records, regimes, os.path.join(out_dir, "fig_phase3b_cross_vendor_ef.png"))
@@ -1405,21 +1421,34 @@ def main():
     if os.path.isfile(ckpt_path):
         try:
             prev = json.load(open(ckpt_path, encoding="utf-8"))
-            for r in prev.get("records", []):
-                if all(rk in r.get("runs", {}) for rk in a.regimes):
-                    completed_by_id[r["case_id"]] = r
-            if completed_by_id:
-                print(f"Resumed {len(completed_by_id)}/{len(items)} completed patients from {ckpt_path}")
+            compat = (
+                prev.get("n_coils") == a.n_coils
+                and abs(float(prev.get("coil_corr", -1.0)) - float(a.coil_corr)) < 1e-9
+                and abs(float(prev.get("flow_phase_rad", -1.0)) - float(a.flow_phase_rad)) < 1e-9
+                and bool(prev.get("tta_mirror", True)) == (not a.no_tta)
+                and list(prev.get("regimes", [])) == list(a.regimes)
+                and list(prev.get("methods", [])) == list(a.methods)
+            )
+            if not compat:
+                print(f"Warning: checkpoint {ckpt_path} has incompatible protocol parameters; ignoring and starting fresh.")
+            else:
+                for r in prev.get("records", []):
+                    if all(rk in r.get("runs", {}) for rk in a.regimes):
+                        completed_by_id[r["case_id"]] = r
+                if completed_by_id:
+                    print(f"Resumed {len(completed_by_id)}/{len(items)} completed patients from {ckpt_path}")
         except Exception as exc:
             print(f"Warning: could not resume checkpoint ({exc}); starting fresh.")
 
     def _save_ckpt():
         ordered = [completed_by_id[it["case_id"]] for it in items if it["case_id"] in completed_by_id]
         payload = {
+            "complete": len(ordered) == len(items),
             "nnunet_checkpoint": os.path.basename(nnunet_ckpt),
             "n_coils": a.n_coils,
             "coil_corr": a.coil_corr,
             "flow_phase_rad": a.flow_phase_rad,
+            "patch_size": a.patch_size,
             "tta_mirror": not a.no_tta,
             "regimes": a.regimes,
             "methods": a.methods,
@@ -1429,7 +1458,7 @@ def main():
         }
         tmp = ckpt_path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(payload, f, indent=2)
+            json.dump(_json_safe(payload), f, indent=2, allow_nan=False)
         os.replace(tmp, ckpt_path)
 
     n_gpus = torch.cuda.device_count() if a.device.startswith("cuda") and torch.cuda.is_available() else 0
@@ -1519,8 +1548,8 @@ def main():
                 print(f"  !! skipped corrupt case {t['item']['case_id']}: {exc}", flush=True)
 
     ordered = [completed_by_id[it["case_id"]] for it in items if it["case_id"] in completed_by_id]
-    build_phase3bc_reports(ordered, a.regimes, a.methods, a.out)
-    print(f"=== Stage 3B + 3C Complete in {(time.time() - t_start) / 60.0:.2f} min ===")
+    build_phase3bc_reports(ordered, a.regimes, a.methods, a.out, n_expected=len(items))
+    print(f"=== Stage 3B + 3C Complete ({len(ordered)}/{len(items)}) in {(time.time() - t_start) / 60.0:.2f} min ===")
 
 
 if __name__ == "__main__":

@@ -72,8 +72,8 @@ def compute_cycle_volumes(
     rv_edv, rv_esv = float(rv_ml[ed]), float(rv_ml[es])
     lv_sv = lv_edv - lv_esv
     rv_sv = rv_edv - rv_esv
-    lv_ef = 100.0 * lv_sv / max(lv_edv, 1e-6)
-    rv_ef = 100.0 * rv_sv / max(rv_edv, 1e-6)
+    lv_ef = (100.0 * lv_sv / lv_edv) if lv_edv > 1e-3 else float("nan")
+    rv_ef = (100.0 * rv_sv / rv_edv) if rv_edv > 1e-3 else float("nan")
 
     myo_mass_ed = float(myo_g[ed])
     myo_mass_mean = float(myo_g.mean())
