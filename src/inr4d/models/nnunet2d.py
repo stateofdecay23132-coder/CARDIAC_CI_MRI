@@ -20,10 +20,13 @@ Label convention (`Task027_ACDC`):
 
 from __future__ import annotations
 
+import http.client
 import io
 import math
 import os
 import struct
+import time
+import urllib.error
 import urllib.request
 import zipfile
 from typing import Sequence
@@ -152,12 +155,19 @@ class NNUNet2DACDC(nn.Module):
 class _HTTPRangeFile(io.RawIOBase):
     """Minimal seekable read-only file over HTTP Range requests for streaming single members from large ZIPs."""
 
-    def __init__(self, url: str, timeout: int = 60):
+    def __init__(self, url: str, timeout: int = 90):
         self.url = url
         self.timeout = timeout
         req = urllib.request.Request(url, method="HEAD")
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            self.size = int(resp.headers["Content-Length"])
+        for attempt in range(5):
+            try:
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    self.size = int(resp.headers["Content-Length"])
+                break
+            except (TimeoutError, urllib.error.URLError, http.client.HTTPException, OSError):
+                if attempt == 4:
+                    raise
+                time.sleep(2 ** attempt)
         self.pos = 0
 
     def readable(self) -> bool:
@@ -191,8 +201,15 @@ class _HTTPRangeFile(io.RawIOBase):
         if end < self.pos:
             return b""
         req = urllib.request.Request(self.url, headers={"Range": f"bytes={self.pos}-{end}"})
-        with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-            data = resp.read()
+        for attempt in range(5):
+            try:
+                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                    data = resp.read()
+                break
+            except (TimeoutError, urllib.error.URLError, http.client.HTTPException, OSError):
+                if attempt == 4:
+                    raise
+                time.sleep(min(2.0 ** attempt, 16.0))
         self.pos += len(data)
         return data
 
