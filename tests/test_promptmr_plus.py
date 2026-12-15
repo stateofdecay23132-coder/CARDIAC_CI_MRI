@@ -1,0 +1,132 @@
+"""Lightweight unit tests for the official PromptMR+ wrapper (no checkpoint download)."""
+
+from __future__ import annotations
+
+import numpy as np
+import torch
+from torch import nn
+
+from inr4d.models.promptmr_plus import (
+    measure_contiguous_acs_lines,
+    reconstruct_2dt_promptmr_plus,
+)
+from inr4d.recon.multicoil import make_vd_kt_mask, make_vista_kt_mask
+
+
+def test_measure_contiguous_acs_lines_synthetic_vista_and_vd():
+    H, W, T = 64, 32, 10
+    for mask, _ in (
+        make_vista_kt_mask(H, W, T, accel=4.0, pe_axis=0),
+        make_vd_kt_mask(H, W, T, accel=4.0, seed=0, pe_axis=0),
+    ):
+        mask_ky_t = mask[:, 0, :]
+        ky = mask_ky_t.all(axis=-1)
+        if int(ky.sum()) < 4:
+            ky = mask_ky_t.any(axis=-1)
+        cy = H // 2
+        assert bool(ky[cy])
+        top = cy
+        while top > 0 and bool(ky[top - 1]):
+            top -= 1
+        bot = cy
+        while bot < H - 1 and bool(ky[bot + 1]):
+            bot += 1
+        expected = max(int(bot - top + 1), 4)
+        assert measure_contiguous_acs_lines(mask_ky_t) == expected
+        assert measure_contiguous_acs_lines(mask_ky_t) >= 4
+
+
+def test_measure_contiguous_acs_lines_fallback_all_to_any():
+    Ky, T = 20, 4
+    mask = np.zeros((Ky, T), dtype=bool)
+    # Only two common frames-lines (all < 4), but 6 contiguous lines in any frame
+    mask[9:11, :] = True
+    mask[8:14, 0] = True
+    assert measure_contiguous_acs_lines(mask) == 6
+
+
+class _MockPromptMR(nn.Module):
+    def __init__(self, C: int, T: int, mask_ky_kx_t: np.ndarray):
+        super().__init__()
+        self.C = C
+        self.T = T
+        self.mask_ref = mask_ky_kx_t
+        self.calls: list[dict] = []
+
+    def forward(
+        self,
+        masked_kspace: torch.Tensor,
+        mask: torch.Tensor,
+        num_low_frequencies: torch.Tensor,
+        mask_type=("cartesian",),
+        compute_sens_per_coil: bool = False,
+    ) -> dict:
+        assert masked_kspace.shape[0] == 1
+        assert masked_kspace.shape[-1] == 2
+        assert mask.shape[0] == 1
+        assert mask.shape[1] == masked_kspace.shape[1]
+        assert mask.shape[-1] == 1
+        assert mask.dtype == torch.bool
+        assert masked_kspace.shape[-2] == mask.shape[-2]
+        assert int(num_low_frequencies[0].item()) >= 4
+
+        t = len(self.calls)
+        adj = [(t + dt) % self.T for dt in (-2, -1, 0, 1, 2)]
+        C = self.C
+        # Verify each adjacent frame block and spatial axis orientation
+        assert masked_kspace.shape == (1, 5 * C, 4, 6, 2)
+        for a_i, ti in enumerate(adj):
+            blk = masked_kspace[0, a_i * C : (a_i + 1) * C]
+            assert torch.allclose(blk[..., 0], torch.full_like(blk[..., 0], float(ti + 1)))
+            # Spatial axes [H=Kx, W=Ky]: imag = ky * 100 + kx
+            h_idx = torch.arange(4).view(4, 1).expand(4, 6)
+            w_idx = torch.arange(6).view(1, 6).expand(4, 6)
+            expected_imag = (w_idx * 100 + h_idx).float()
+            assert torch.allclose(blk[0, :, :, 1], expected_imag)
+            m_blk = mask[0, a_i * C + 0, :, :, 0]
+            expected_mask = torch.as_tensor(
+                self.mask_ref[:, :, ti].T, dtype=torch.bool, device=mask.device
+            )
+            assert torch.equal(m_blk, expected_mask)
+
+        self.calls.append({
+            "shape": tuple(masked_kspace.shape),
+            "mask_shape": tuple(mask.shape),
+            "mask_dtype": mask.dtype,
+            "num_low_freq": int(num_low_frequencies[0].item()),
+        })
+        # Return [1, H=Kx, W=Ky] spatial code ky*100+kx from central adjacent block imag
+        out_img = masked_kspace[0, 2 * C, :, :, 1].unsqueeze(0).to(torch.float32)
+        return {"img_pred": out_img}
+
+
+def test_reconstruct_2dt_promptmr_plus_axis_and_periodic_wrap():
+    C, Ky, Kx, T = 2, 6, 4, 7
+    k_under = np.zeros((C, Ky, Kx, T), dtype=np.complex64)
+    for t in range(T):
+        for ky in range(Ky):
+            for kx in range(Kx):
+                k_under[:, ky, kx, t] = complex(t + 1, ky * 100 + kx)
+    mask = np.zeros((Ky, Kx, T), dtype=bool)
+    for t in range(T):
+        for ky in range(Ky):
+            for kx in range(Kx):
+                mask[ky, kx, t] = ((ky + 3 * kx + 5 * t) % 2) == 0
+
+    mock = _MockPromptMR(C=C, T=T, mask_ky_kx_t=mask)
+    res = reconstruct_2dt_promptmr_plus(mock, k_under, mask, device="cpu", compute_sens_per_coil=True)
+
+    assert len(mock.calls) == T
+    assert all(c["shape"] == (1, 5 * C, Kx, Ky, 2) for c in mock.calls)
+    assert all(c["mask_shape"] == (1, 5 * C, Kx, Ky, 1) for c in mock.calls)
+    assert all(c["mask_dtype"] == torch.bool for c in mock.calls)
+
+    rss = res["rss_reconstructed"]
+    assert rss.shape == (Ky, Kx, T)
+    assert rss.dtype == np.float32
+    for t in range(T):
+        for ky in range(Ky):
+            for kx in range(Kx):
+                assert rss[ky, kx, t] == np.float32(ky * 100 + kx)
+    assert res["acs_ky"] >= 4
+    assert res["seconds"] >= 0.0
