@@ -215,28 +215,29 @@ def _compute_metrics_rss_from_rss(
     }
 
 
-def _tenengrad_heart(rss: np.ndarray, pred: np.ndarray) -> float:
+def _tenengrad_heart(rss: np.ndarray, roi_mask_3d: np.ndarray) -> float:
     arr = np.asarray(rss, dtype=np.float64)
-    heart = pred > 0
-    if not np.any(heart):
+    roi = np.asarray(roi_mask_3d, dtype=bool)
+    if not np.any(roi):
         return float("nan")
-    struct = np.ones((5, 5), dtype=bool)
-    dil = np.stack(
-        [ndimage.binary_dilation(heart[:, :, t], structure=struct) for t in range(heart.shape[2])],
-        axis=-1,
-    )
-    p99 = float(np.percentile(arr, 99.0))
-    if p99 <= 1e-12:
-        p99 = max(float(arr.max()), 1.0)
-    arr_n = arr / p99
-    gy = ndimage.sobel(arr_n, axis=0, mode="reflect")
-    gx = ndimage.sobel(arr_n, axis=1, mode="reflect")
-    g2 = gy * gy + gx * gx
-    return float(np.mean(g2[dil]))
+    g2_sum = 0.0
+    n_pix = 0
+    for t in range(arr.shape[2]):
+        frame = arr[:, :, t]
+        gx = ndimage.sobel(frame, axis=0, mode="reflect")
+        gy = ndimage.sobel(frame, axis=1, mode="reflect")
+        p99 = float(np.percentile(frame, 99.0))
+        if p99 <= 1e-12:
+            p99 = max(float(frame.max()), 1.0)
+        g2 = (gx * gx + gy * gy) / (p99 ** 2)
+        m = roi[:, :, t]
+        if np.any(m):
+            g2_sum += float(np.sum(g2[m]))
+            n_pix += int(m.sum())
+    return float(g2_sum / max(n_pix, 1)) if n_pix > 0 else float("nan")
 
 
 def _prospective_label_free_metrics(
-    rss: np.ndarray,
     pred: np.ndarray,
     probs: np.ndarray,
     spacing_yx_mm: tuple[float, float],
@@ -259,7 +260,6 @@ def _prospective_label_free_metrics(
         "r_lv": float(r_lv),
         "lv_fac_auto_pct": float(lv_fac_auto),
         "myo_area_cm2": float(myo_mean),
-        "tenengrad_heart": float(_tenengrad_heart(rss, pred)),
     }
 
 
@@ -800,14 +800,20 @@ def run_retro_part(
     if os.path.isfile(ckpt_path):
         try:
             prev = json.load(open(ckpt_path, encoding="utf-8"))
-            for r in prev.get("records", []):
-                if all(
-                    rk in r.get("runs", {}) and "promptmr_plus" in r["runs"][rk].get("methods", {})
-                    for rk in REGIMES
-                ):
-                    completed_by_file[r["file"]] = r
-            if completed_by_file:
-                print(f"[Retro] Resumed {len(completed_by_file)}/{len(all_items)} completed scans", flush=True)
+            if prev.get("promptmr_model_version") != "promptmr_v2":
+                print(
+                    "[Retro] Ignoring checkpoint without promptmr_model_version=promptmr_v2; starting fresh.",
+                    flush=True,
+                )
+            else:
+                for r in prev.get("records", []):
+                    if all(
+                        rk in r.get("runs", {}) and "promptmr_plus" in r["runs"][rk].get("methods", {})
+                        for rk in REGIMES
+                    ):
+                        completed_by_file[r["file"]] = r
+                if completed_by_file:
+                    print(f"[Retro] Resumed {len(completed_by_file)}/{len(all_items)} completed scans", flush=True)
         except Exception as exc:
             print(f"[Retro] Warning: could not resume checkpoint ({exc}); starting fresh.", flush=True)
 
@@ -817,6 +823,7 @@ def run_retro_part(
             "cohort_source": a.retro_raw_json,
             "regimes": REGIMES,
             "methods": ["promptmr_plus"],
+            "promptmr_model_version": "promptmr_v2",
             "n_completed": len(ordered),
             "n_total": len(all_items),
             "records": ordered,
@@ -1061,12 +1068,12 @@ def _plot_prospective_figure(bundles: list[dict], out_path: str) -> None:
                 m_crop = (pred_crop == cls_id).astype(float)
                 if m_crop.any():
                     ax_ed.contour(m_crop, levels=[0.5], colors=[color], linewidths=1.0)
-            title = PE_METHOD_LABELS.get(mname, mname)
             if s_i == 0:
-                title = f"{title}\n{b['file']} ({b['scanner']}, {b['field_T']:.2f}T, R_eff={b['r_eff']:.2f}x)"
-            else:
-                title = f"{b['file']} ({b['scanner']}, R_eff={b['r_eff']:.2f}x)"
-            ax_ed.set_title(title, fontsize=7.2, fontweight=("bold" if mname != "promptmr_plus" else "normal"))
+                ax_ed.set_title(
+                    PE_METHOD_LABELS.get(mname, mname),
+                    fontsize=9.5,
+                    fontweight=("bold" if mname != "promptmr_plus" else "normal"),
+                )
             ax_ed.set_xticks([])
             ax_ed.set_yticks([])
             ax_xt.imshow(md["xt"], cmap="gray", vmin=0, vmax=1, aspect="auto")
@@ -1077,8 +1084,11 @@ def _plot_prospective_figure(bundles: list[dict], out_path: str) -> None:
             )
             ax_xt.set_xticks([])
             ax_xt.set_yticks([])
-        axes[2 * s_i, 0].set_ylabel("ED + nnU-Net\ncontours", fontsize=7.0)
-        axes[2 * s_i + 1, 0].set_ylabel("x-t M-mode", fontsize=7.0)
+        axes[2 * s_i, 0].set_ylabel(
+            f"{b['file']}\n{b['scanner']} | R={b['r_eff']:.1f}x\nED + contours",
+            fontsize=7.0,
+        )
+        axes[2 * s_i + 1, 0].set_ylabel(f"{b['file']} | x-t M-mode", fontsize=7.0)
     fig.suptitle(
         "Phase 3D: Real Prospectively Undersampled OCMR (`us_*` SAX `noa`) — ED Frame + nnU-Net Contours & x-t M-Mode Across 5 Methods",
         fontsize=10.5, fontweight="bold", y=0.995,
@@ -1117,17 +1127,23 @@ def run_prospective_part(
     if os.path.isfile(ckpt_path):
         try:
             prev = json.load(open(ckpt_path, encoding="utf-8"))
-            for r in prev.get("records", []):
-                if all(m in r.get("methods", {}) for m in PROSPECTIVE_METHODS):
-                    completed_by_file[r["file"]] = r
-            for r in prev.get("skipped", []):
-                skipped_by_file[r["file"]] = r
-            if completed_by_file or skipped_by_file:
+            if prev.get("promptmr_model_version") != "promptmr_v2":
                 print(
-                    f"[Prospective] Resumed {len(completed_by_file)} completed + "
-                    f"{len(skipped_by_file)} skipped scans",
+                    "[Prospective] Ignoring checkpoint without promptmr_model_version=promptmr_v2; starting fresh.",
                     flush=True,
                 )
+            else:
+                for r in prev.get("records", []):
+                    if all(m in r.get("methods", {}) for m in PROSPECTIVE_METHODS):
+                        completed_by_file[r["file"]] = r
+                for r in prev.get("skipped", []):
+                    skipped_by_file[r["file"]] = r
+                if completed_by_file or skipped_by_file:
+                    print(
+                        f"[Prospective] Resumed {len(completed_by_file)} completed + "
+                        f"{len(skipped_by_file)} skipped scans",
+                        flush=True,
+                    )
         except Exception as exc:
             print(f"[Prospective] Warning: could not resume checkpoint ({exc}); starting fresh.", flush=True)
 
@@ -1138,6 +1154,7 @@ def run_prospective_part(
             "cohort_source": OCMR_CSV_URL,
             "s3_prefix": "data/us_",
             "methods": PROSPECTIVE_METHODS,
+            "promptmr_model_version": "promptmr_v2",
             "n_completed": len(ordered),
             "n_total": len(selected),
             "records": ordered,
@@ -1192,6 +1209,8 @@ def run_prospective_part(
             flush=True,
         )
         methods_out: dict[str, dict] = {}
+        scan_rss: dict[str, np.ndarray] = {}
+        scan_pred: dict[str, np.ndarray] = {}
         for mname in PROSPECTIVE_METHODS:
             res = None
             if mname == "zero_filled":
@@ -1244,20 +1263,45 @@ def run_prospective_part(
             seg_out = predict_slice_2dt_nnunet(
                 nnunet_model, rss, spacing_yx_mm=sp_yx, device=dev
             )
-            mets = _prospective_label_free_metrics(rss, seg_out["pred"], seg_out["probs"], sp_yx)
+            mets = _prospective_label_free_metrics(seg_out["pred"], seg_out["probs"], sp_yx)
             mets["dc_residual"] = float(dc_res)
             mets["recon_seconds"] = float(sec)
             methods_out[mname] = mets
+            scan_rss[mname] = np.asarray(rss, dtype=np.float32).copy()
+            scan_pred[mname] = np.asarray(seg_out["pred"], dtype=np.uint8).copy()
             if want_visual:
                 plot_rss[mname] = np.asarray(rss, dtype=np.float32).copy()
                 plot_pred[mname] = np.asarray(seg_out["pred"], dtype=np.uint8).copy()
-            print(
-                f"  {mname:15s}: Ent={mets['fg_entropy']:.3f} | Ten={mets['tenengrad_heart']:.3f} | "
-                f"FAC={mets['lv_fac_auto_pct']:.1f}% | DC={mets['dc_residual']:.3f} | t={sec:.1f}s",
-                flush=True,
-            )
             del res, x_hat, seg_out, rss
             _empty_cache_if_cuda(dev)
+
+        struct = np.ones((5, 5), dtype=bool)
+        union_heart_roi = None
+        for pm in ("llr_gd_fista", "llr_gd_vamp", "sure_llr_fista"):
+            if pm not in scan_pred:
+                continue
+            fg = scan_pred[pm] > 0
+            if not np.any(fg):
+                continue
+            dil = np.stack(
+                [ndimage.binary_dilation(fg[:, :, t], structure=struct) for t in range(fg.shape[2])],
+                axis=-1,
+            )
+            union_heart_roi = dil if union_heart_roi is None else (union_heart_roi | dil)
+        if union_heart_roi is None or not np.any(union_heart_roi):
+            first_rss = next(iter(scan_rss.values()))
+            union_heart_roi = np.ones(first_rss.shape, dtype=bool)
+        for mname in PROSPECTIVE_METHODS:
+            if mname not in methods_out:
+                continue
+            mets = methods_out[mname]
+            mets["tenengrad_heart"] = float(_tenengrad_heart(scan_rss[mname], union_heart_roi))
+            print(
+                f"  {mname:15s}: Ent={mets['fg_entropy']:.3f} | Ten={mets['tenengrad_heart']:.3f} | "
+                f"FAC={mets['lv_fac_auto_pct']:.1f}% | DC={mets['dc_residual']:.3f} | t={mets['recon_seconds']:.1f}s",
+                flush=True,
+            )
+        del scan_rss, scan_pred, union_heart_roi
 
         rec = {
             "file": fn,

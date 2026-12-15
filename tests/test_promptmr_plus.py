@@ -43,13 +43,17 @@ def test_measure_contiguous_acs_lines_synthetic_vista_and_vd():
             ky = mask_ky_t.any(axis=-1)
         cy = H // 2
         assert bool(ky[cy])
-        top = cy
-        while top > 0 and bool(ky[top - 1]):
-            top -= 1
-        bot = cy
-        while bot < H - 1 and bool(ky[bot + 1]):
-            bot += 1
-        expected = max(int(bot - top + 1), 4)
+        up = 0
+        i = cy - 1
+        while i >= 0 and bool(ky[i]):
+            up += 1
+            i -= 1
+        down = 0
+        i = cy + 1
+        while i < H and bool(ky[i]):
+            down += 1
+            i += 1
+        expected = min(max(2 * min(up, down) + 1, 4), H)
         assert measure_contiguous_acs_lines(mask_ky_t) == expected
         assert measure_contiguous_acs_lines(mask_ky_t) >= 4
 
@@ -60,7 +64,8 @@ def test_measure_contiguous_acs_lines_fallback_all_to_any():
     # Only two common frames-lines (all < 4), but 6 contiguous lines in any frame
     mask[9:11, :] = True
     mask[8:14, 0] = True
-    assert measure_contiguous_acs_lines(mask) == 6
+    # Fallback any-frame rows 8..13 around cy=10: up=2, down=3 -> 2*2+1 = 5
+    assert measure_contiguous_acs_lines(mask) == 5
 
 
 class _MockPromptMR(nn.Module):

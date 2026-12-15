@@ -6,6 +6,7 @@ CMRxRecon 2024 cardiac checkpoint loaded with `strict=True` (fail loud on any mi
 
 from __future__ import annotations
 
+import importlib
 import os
 import subprocess
 import sys
@@ -86,16 +87,31 @@ def load_promptmr_plus_cmr24(
 ) -> torch.nn.Module:
     """Load official PromptMR+ CMRxRecon24 model with strict=True (fail loud)."""
     repo_dir, ckpt_path = ensure_promptmr_plus_assets(cache_dir)
+    ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+    hparams = ckpt.get("hyper_parameters", {}) or {}
+    model_version = str(hparams.get("model_version", "promptmr_v2"))
     if repo_dir not in sys.path:
         sys.path.insert(0, repo_dir)
-    from models.promptmr import PromptMR
+    mod = importlib.import_module(f"models.{model_version}")
+    PromptMR = getattr(mod, "PromptMR")
 
-    model = PromptMR(**CMR24_PROMPTMR_PLUS_CFG)
-    ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+    cfg = dict(CMR24_PROMPTMR_PLUS_CFG)
+    for key in list(cfg.keys()):
+        if key in hparams:
+            cfg[key] = hparams[key]
+    model = PromptMR(**cfg)
+    for blk in getattr(model, "cascades", []):
+        if not hasattr(blk, "n_buffer") and hasattr(blk, "model") and hasattr(blk.model, "n_buffer"):
+            blk.n_buffer = blk.model.n_buffer
     state_dict = ckpt["state_dict"] if ("state_dict" in ckpt) else ckpt
     clean_sd = _extract_promptmr_state_dict(state_dict)
     assert len(clean_sd) > 100, f"Unexpected PromptMR+ state_dict size: {len(clean_sd)}"
     model.load_state_dict(clean_sd, strict=True)
+    print(
+        f"[PromptMR+] Loaded model_version={model_version} | cascades={cfg['num_cascades']} "
+        f"| params={sum(p.numel() for p in model.parameters())/1e6:.1f}M",
+        flush=True,
+    )
     model.to(torch.device(device))
     model.eval()
     return model
@@ -109,17 +125,21 @@ def measure_contiguous_acs_lines(mask_ky_t: np.ndarray) -> int:
         ky = arr.any(axis=-1)
     Ky = int(ky.shape[0])
     cy = Ky // 2
-    if not bool(ky[cy]):
-        acs = 0
+    if bool(ky[cy]):
+        up = 0
+        i = cy - 1
+        while i >= 0 and bool(ky[i]):
+            up += 1
+            i -= 1
+        down = 0
+        i = cy + 1
+        while i < Ky and bool(ky[i]):
+            down += 1
+            i += 1
+        acs = max(2 * min(up, down) + 1, 4)
     else:
-        top = cy
-        while top > 0 and bool(ky[top - 1]):
-            top -= 1
-        bot = cy
-        while bot < Ky - 1 and bool(ky[bot + 1]):
-            bot += 1
-        acs = bot - top + 1
-    return max(int(acs), 4)
+        acs = 4
+    return int(min(acs, Ky))
 
 
 def reconstruct_2dt_promptmr_plus(
