@@ -68,6 +68,18 @@ def ensure_promptmr_plus_assets(cache_dir: str) -> tuple[str, str]:
     return repo_dir, ckpt_path
 
 
+def _extract_promptmr_state_dict(state_dict: dict) -> dict:
+    if any(k.startswith("promptmr.") for k in state_dict):
+        clean_sd = {}
+        for k, v in state_dict.items():
+            if k.startswith("promptmr."):
+                clean_sd[k[len("promptmr."):]] = v
+            elif not k.startswith("loss."):
+                raise RuntimeError(f"Unexpected non-promptmr key in checkpoint: {k}")
+        return clean_sd
+    return dict(state_dict)
+
+
 def load_promptmr_plus_cmr24(
     cache_dir: str,
     device: str | torch.device = "cuda",
@@ -81,11 +93,7 @@ def load_promptmr_plus_cmr24(
     model = PromptMR(**CMR24_PROMPTMR_PLUS_CFG)
     ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
     state_dict = ckpt["state_dict"] if ("state_dict" in ckpt) else ckpt
-    clean_sd = {}
-    for k, v in state_dict.items():
-        if k.startswith("promptmr."):
-            k = k[len("promptmr."):]
-        clean_sd[k] = v
+    clean_sd = _extract_promptmr_state_dict(state_dict)
     assert len(clean_sd) > 100, f"Unexpected PromptMR+ state_dict size: {len(clean_sd)}"
     model.load_state_dict(clean_sd, strict=True)
     model.to(torch.device(device))

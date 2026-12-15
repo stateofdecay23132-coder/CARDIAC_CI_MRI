@@ -3,14 +3,32 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 import torch
 from torch import nn
 
 from inr4d.models.promptmr_plus import (
+    _extract_promptmr_state_dict,
     measure_contiguous_acs_lines,
     reconstruct_2dt_promptmr_plus,
 )
 from inr4d.recon.multicoil import make_vd_kt_mask, make_vista_kt_mask
+
+
+def test_extract_promptmr_state_dict_filters_loss_and_rejects_unexpected():
+    sd = {
+        "promptmr.conv.weight": torch.zeros(1),
+        "loss.w": torch.zeros(1),
+    }
+    clean = _extract_promptmr_state_dict(sd)
+    assert list(clean.keys()) == ["conv.weight"]
+    assert torch.equal(clean["conv.weight"], sd["promptmr.conv.weight"])
+
+    with pytest.raises(RuntimeError):
+        _extract_promptmr_state_dict({
+            "promptmr.conv.weight": torch.zeros(1),
+            "other.weight": torch.zeros(1),
+        })
 
 
 def test_measure_contiguous_acs_lines_synthetic_vista_and_vd():
