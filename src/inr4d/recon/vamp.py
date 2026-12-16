@@ -23,7 +23,13 @@ import time
 import numpy as np
 import torch
 
-from inr4d.recon.multicoil import MultiCoilKTOperator, fft2c_torch, ifft2c_torch
+from inr4d.recon.multicoil import (
+    MultiCoilKTOperator,
+    estimate_coil_maps_walsh,
+    fft2c_torch,
+    ifft2c_torch,
+    prewhiten_multicoil_kspace,
+)
 from inr4d.recon.stein_gd import llr_gd_denoise_and_div_torch
 
 
@@ -758,3 +764,221 @@ def kt_pca_multicoil_recon(
         "iterations": max_iter,
         "n_basis": K,
     }
+
+
+@torch.no_grad()
+def llr_gd_fista_step_recon(
+    k_under: np.ndarray,
+    mask: np.ndarray,
+    smaps: np.ndarray,
+    noise_var: float = 1.0,
+    step_size: float = 0.95,
+    patch_size: int = 12,
+    max_iter: int = 36,
+    use_g_map: bool = True,
+    device: str | torch.device = "cpu",
+    seed: int = 0,
+) -> dict:
+    """Pure Eulerian LLR-GD-FISTA with an explicit gradient step size."""
+    t0 = time.time()
+    dev = torch.device(device)
+    rng = np.random.default_rng(seed)
+    y_t = torch.as_tensor(k_under, dtype=torch.complex64, device=dev)
+    m_t = torch.as_tensor(mask, dtype=torch.bool, device=dev)
+    s_t = torch.as_tensor(smaps, dtype=torch.complex64, device=dev)
+    op = MultiCoilKTOperator(s_t, m_t)
+    Ahy = op.adjoint(y_t)
+    g_map = op.estimate_g_map(gamma_ratio=0.05, n_probes=6, cg_iters=5, seed=seed) if use_g_map else None
+
+    r_eff = 1.0 / max(float(m_t.float().mean().item()), 0.05)
+    v_eff = max(float(noise_var), 1e-10) / math.sqrt(r_eff)
+    x = torch.as_tensor(
+        kt_linear_multicoil_recon(k_under, mask, smaps, device=dev),
+        dtype=torch.complex64,
+        device=dev,
+    )
+    z = x.clone()
+    t_f = 1.0
+    for _ in range(max_iter):
+        u = z - float(step_size) * (op.normal(z) - Ahy)
+        sh = (int(rng.integers(0, patch_size)), int(rng.integers(0, patch_size)))
+        x_next, _, _ = llr_gd_denoise_and_div_torch(
+            u,
+            noise_var=v_eff,
+            patch_size=patch_size,
+            shift=sh,
+            g_map=g_map,
+            use_fp64=False,
+            compute_div=False,
+        )
+        t_next = 0.5 * (1.0 + math.sqrt(1.0 + 4.0 * t_f * t_f))
+        z = x_next + ((t_f - 1.0) / t_next) * (x_next - x)
+        x = x_next
+        t_f = t_next
+
+    return {
+        "reconstructed": x.detach().cpu().numpy().astype(np.complex64),
+        "step_size": float(step_size),
+        "max_iter": int(max_iter),
+        "seconds": float(time.time() - t0),
+    }
+
+
+def _select_best_step_tiebreak(val_k_res: dict[float, float], rel_tol: float) -> float:
+    """Select the largest step within relative tolerance of the minimum val residual."""
+    if not val_k_res:
+        raise ValueError("val_k_res is empty")
+    v_min = min(val_k_res.values())
+    denom = max(v_min, 1e-12)
+    eligible = [s for s, vr in val_k_res.items() if (vr - v_min) / denom <= rel_tol]
+    if not eligible:
+        raise ValueError("No eligible step within rel_tol")
+    return float(max(eligible))
+
+
+@torch.no_grad()
+def select_step_isolated_kspace(
+    k_raw: np.ndarray,
+    noise_samples: np.ndarray | None,
+    mask: np.ndarray,
+    steps: tuple[float, ...] = (0.35, 0.50, 0.70, 0.95),
+    val_frac: float = 0.10,
+    acs_half_width: int = 6,
+    rel_tol: float = 0.001,
+    patch_size: int = 12,
+    max_iter: int = 36,
+    use_g_map: bool = True,
+    device: str | torch.device = "cpu",
+    seed: int = 0,
+) -> dict:
+    """Select a FISTA step size using strictly isolated held-out outer ky lines."""
+    t0 = time.time()
+    dev = torch.device(device)
+    k_raw_arr = np.asarray(k_raw, dtype=np.complex64)
+    mask_arr = np.asarray(mask, dtype=bool)
+    H = mask_arr.shape[0]
+    cy = H // 2
+    ky_idx = np.arange(H)
+    ky_measured = np.any(mask_arr[:, 0, :], axis=1)
+    outer = np.where(ky_measured & (np.abs(ky_idx - cy) > int(acs_half_width)))[0]
+    if outer.size == 0:
+        raise ValueError("No acquired outer ky lines outside ACS band")
+    rng = np.random.default_rng(int(seed) + 123)
+    chosen = outer[rng.random(outer.size) < float(val_frac)]
+    if chosen.size == 0:
+        chosen = outer[:1]
+    ky_sel = np.zeros(H, dtype=bool)
+    ky_sel[chosen] = True
+    val_mask = mask_arr & ky_sel[:, None, None]
+    if not np.any(val_mask):
+        raise ValueError("val_mask is empty")
+    train_mask = mask_arr & (~val_mask)
+
+    k_tr_raw = np.where(train_mask[None], k_raw_arr, 0.0).astype(np.complex64)
+    k_tr_w, W_tr, sigma_tr = prewhiten_multicoil_kspace(k_tr_raw, noise_samples=noise_samples)
+    sm_tr = estimate_coil_maps_walsh(k_tr_w, is_kspace=True, kernel_size=9, device=dev)
+    k_val_raw = np.where(val_mask[None], k_raw_arr, 0.0).astype(np.complex64)
+    k_val_w = np.einsum("ij,jhwt->ihwt", W_tr, k_val_raw).astype(np.complex64)
+    analysis_noise_var = float(sigma_tr ** 2) if sigma_tr > 0 else 1.0
+
+    sm_tr_t = torch.as_tensor(sm_tr, dtype=torch.complex64, device=dev)
+    val_mask_t = torch.as_tensor(val_mask, dtype=torch.bool, device=dev)
+    op_val = MultiCoilKTOperator(sm_tr_t, val_mask_t)
+    k_val_t = torch.as_tensor(k_val_w, dtype=torch.complex64, device=dev)
+    val_norm = max(float(torch.linalg.norm(k_val_t.reshape(-1)).item()), 1e-12)
+
+    val_k_res: dict[float, float] = {}
+    for s in steps:
+        res = llr_gd_fista_step_recon(
+            k_tr_w,
+            train_mask,
+            sm_tr,
+            noise_var=analysis_noise_var,
+            step_size=float(s),
+            patch_size=patch_size,
+            max_iter=max_iter,
+            use_g_map=use_g_map,
+            device=dev,
+            seed=seed,
+        )
+        x_t = torch.as_tensor(res["reconstructed"], dtype=torch.complex64, device=dev)
+        diff = op_val.forward(x_t) - k_val_t
+        num = float(torch.linalg.norm(diff.reshape(-1)).item())
+        val_k_res[float(s)] = float(num / val_norm)
+
+    best_step = _select_best_step_tiebreak(val_k_res, rel_tol)
+    return {
+        "selected_step": float(best_step),
+        "val_k_res": {str(s): float(v) for s, v in val_k_res.items()},
+        "n_val_entries": int(val_mask.sum()),
+        "val_frac_actual": float(val_mask.sum() / max(mask_arr.sum(), 1)),
+        "seconds": float(time.time() - t0),
+    }
+
+
+@torch.no_grad()
+def llr_gd_fista_adaptive_step_recon(
+    k_raw: np.ndarray,
+    noise_samples: np.ndarray | None,
+    mask: np.ndarray,
+    steps: tuple[float, ...] = (0.35, 0.50, 0.70, 0.95),
+    val_frac: float = 0.10,
+    acs_half_width: int = 6,
+    rel_tol: float = 0.001,
+    patch_size: int = 12,
+    max_iter: int = 36,
+    use_g_map: bool = True,
+    device: str | torch.device = "cpu",
+    seed: int = 0,
+) -> dict:
+    """Select step via isolated-k-space validation, then reconstruct on 100% of acquired mask."""
+    selection = select_step_isolated_kspace(
+        k_raw,
+        noise_samples,
+        mask,
+        steps=steps,
+        val_frac=val_frac,
+        acs_half_width=acs_half_width,
+        rel_tol=rel_tol,
+        patch_size=patch_size,
+        max_iter=max_iter,
+        use_g_map=use_g_map,
+        device=device,
+        seed=seed,
+    )
+    dev = torch.device(device)
+    k_raw_arr = np.asarray(k_raw, dtype=np.complex64)
+    mask_arr = np.asarray(mask, dtype=bool)
+    k_under_raw = np.where(mask_arr[None], k_raw_arr, 0.0).astype(np.complex64)
+    k_under_full, _, sigma_full = prewhiten_multicoil_kspace(
+        k_under_raw, noise_samples=noise_samples
+    )
+    smaps_full = estimate_coil_maps_walsh(
+        k_under_full, is_kspace=True, kernel_size=9, device=dev
+    )
+    noise_var_full = float(sigma_full ** 2) if sigma_full > 0 else 1.0
+    recon = llr_gd_fista_step_recon(
+        k_under_full,
+        mask_arr,
+        smaps_full,
+        noise_var=noise_var_full,
+        step_size=float(selection["selected_step"]),
+        patch_size=patch_size,
+        max_iter=max_iter,
+        use_g_map=use_g_map,
+        device=dev,
+        seed=seed,
+    )
+    selection_seconds = float(selection["seconds"])
+    recon_seconds = float(recon["seconds"])
+    out = dict(recon)
+    out.update(
+        {
+            "selected_step": float(selection["selected_step"]),
+            "val_k_res": selection["val_k_res"],
+            "selection_seconds": selection_seconds,
+            "recon_seconds": recon_seconds,
+            "seconds": selection_seconds + recon_seconds,
+        }
+    )
+    return out
