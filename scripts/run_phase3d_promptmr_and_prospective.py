@@ -19,12 +19,10 @@ import io
 import json
 import math
 import os
-import subprocess
 import sys
 import time
 import urllib.request
 import xml.etree.ElementTree as ET
-from datetime import datetime, timezone
 from typing import Any
 
 import matplotlib
@@ -43,6 +41,7 @@ SRC_DIR = os.path.join(ROOT_DIR, "src")
 if os.path.isdir(SRC_DIR) and SRC_DIR not in sys.path:
     sys.path.insert(0, SRC_DIR)
 
+from scripts.phase3_protocol import provenance, resume, seal
 from inr4d.data.ocmr import load_ocmr_h5
 from inr4d.models.nnunet2d import (
     ensure_nnunet_acdc_2d_checkpoint,
@@ -52,6 +51,7 @@ from inr4d.models.nnunet2d import (
 from inr4d.models.promptmr_plus import (
     load_promptmr_plus_cmr24,
     reconstruct_2dt_promptmr_plus,
+    window_acs_widths,
 )
 from inr4d.recon.multicoil import (
     estimate_coil_maps_walsh,
@@ -78,7 +78,6 @@ from scripts.run_phase3a_ocmr_downstream import (
     _evaluate_downstream_method,
     _extract_gt_reference,
     _foreground_entropy,
-    _periodic_roughness,
     _rss_from_xhat,
 )
 
@@ -143,28 +142,10 @@ def _empty_cache_if_cuda(device: str | torch.device) -> None:
         torch.cuda.empty_cache()
 
 
-def _collect_provenance(
-    promptmr_cache: str, seed: int, dev: str | torch.device
-) -> dict:
-    git_sha = subprocess.run(
-        ["git", "rev-parse", "HEAD"],
-        cwd=ROOT_DIR,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
-    ckpt_path = os.path.join(promptmr_cache, "promptmr-plus-cmr24.ckpt")
-    h = hashlib.sha256()
-    with open(ckpt_path, "rb") as f:
-        for chunk in iter(lambda: f.read(1024 * 1024), b""):
-            h.update(chunk)
-    return {
-        "git_sha": git_sha,
-        "seed": int(seed),
-        "device": str(dev),
-        "promptmr_ckpt_sha256": h.hexdigest(),
-        "timestamp_utc": datetime.now(timezone.utc).isoformat(),
-    }
+def _roughness(curve, scale):
+    """RMS curvature over interior frames of a free-breathing time series."""
+    d2 = np.diff(np.asarray(curve, dtype=np.float64), n=2)
+    return float(np.sqrt(np.mean(d2 ** 2)) / scale) if d2.size and scale > 0 else float("nan")
 
 
 def _bootstrap_ci(vals: np.ndarray, n_boot: int = 1000, seed: int = 42) -> tuple[float, float]:
@@ -279,8 +260,8 @@ def _prospective_label_free_metrics(
     lv_esa = float(lv_a[es_auto])
     lv_fac_auto = float(100.0 * (lv_eda - lv_esa) / max(lv_eda, 1e-6)) if lv_eda > 0.1 else 0.0
     myo_mean = float(np.mean(myo_a))
-    r_myo = _periodic_roughness(myo_a, myo_mean) if myo_mean > 0.1 else 1.0
-    r_lv = _periodic_roughness(lv_a, lv_eda) if lv_eda > 0.1 else 1.0
+    r_myo = _roughness(myo_a, myo_mean) if myo_mean > 0.1 else 1.0
+    r_lv = _roughness(lv_a, lv_eda) if lv_eda > 0.1 else 1.0
     empty_lv_frac = float(np.mean(lv_a <= 0.0))
     lv_area_min_cm2 = float(lv_a.min())
     lv_area_max_cm2 = float(lv_a.max())
@@ -669,7 +650,9 @@ def _write_phase3d_report(
             "",
             f"- Processed prospective scans: `n = {prospective_summary.get('n_scans', 0)}`; skipped: `{len(prospective_summary.get('skipped', []))}`.",
             "- Scanner-acquired mask extracted directly from whitened k-space; only `r_eff >= 1.5` and `T >= 10` included.",
-            "- Five reconstructors with frozen `nnU-Net 2D` label-free metrics (`dc_residual = NaN` for data-driven PromptMR+).",
+            "- Tenengrad uses the union of all available heart masks. Roughness uses interior frames.",
+            "- PromptMR+ has no complex DC residual. Windows without shared ACS exclude that scan from PromptMR+.",
+            f"- PromptMR+ available on {prospective_summary['aggregate']['promptmr_plus']['recon_seconds']['n']} of {prospective_summary['n_scans']} scans.",
             "",
             "| Method | fg_entropy ↓ | R_MYO ↓ | R_LV ↓ | LV FAC Auto (%) | MYO area (cm²) | Empty LV frac ↓ | Tenengrad Heart | DC residual | Recon time (s) |",
             "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
@@ -968,27 +951,12 @@ def run_retro_part(
 
     ckpt_path = os.path.join(a.out_dir, "phase3d_retro_raw.json")
     completed_by_file: dict[str, dict] = {}
-    if os.path.isfile(ckpt_path):
-        try:
-            prev = json.load(open(ckpt_path, encoding="utf-8"))
-            if prev.get("promptmr_model_version") != "promptmr_v2":
-                print(
-                    "[Retro] Ignoring checkpoint without promptmr_model_version=promptmr_v2; starting fresh.",
-                    flush=True,
-                )
-            else:
-                for r in prev.get("records", []):
-                    if all(
-                        rk in r.get("runs", {}) and "promptmr_plus" in r["runs"][rk].get("methods", {})
-                        for rk in REGIMES
-                    ):
-                        completed_by_file[r["file"]] = r
-                if completed_by_file:
-                    print(f"[Retro] Resumed {len(completed_by_file)}/{len(all_items)} completed scans", flush=True)
-        except Exception as exc:
-            print(f"[Retro] Warning: could not resume checkpoint ({exc}); starting fresh.", flush=True)
-
-    provenance = _collect_provenance(a.promptmr_cache, a.seed, dev)
+    prov = provenance(a, dev, "retro", {"regimes": REGIME_SPECS, "patch_size": a.patch_size},
+                      promptmr=True, nnunet=True)
+    prev = resume(ckpt_path, prov)
+    for r in prev.get("records", []):
+        if all("promptmr_plus" in r["runs"][rk]["methods"] for rk in REGIMES):
+            completed_by_file[r["file"]] = r
 
     def _save_retro():
         ordered = [completed_by_file[it["file"]] for it in all_items if it["file"] in completed_by_file]
@@ -997,12 +965,12 @@ def run_retro_part(
             "regimes": REGIMES,
             "methods": ["promptmr_plus"],
             "promptmr_model_version": "promptmr_v2",
-            "provenance": provenance,
+            "provenance": prov,
             "n_completed": len(ordered),
             "n_total": len(all_items),
             "records": ordered,
         }
-        _atomic_write_json(ckpt_path, payload)
+        _atomic_write_json(ckpt_path, seal(payload))
 
     t_all = time.time()
     for pos, item in enumerate(all_items, 1):
@@ -1070,6 +1038,7 @@ def run_retro_part(
             metrics = _compute_metrics_rss_from_rss(rss_hat, gt_rss_f64, roi_box)
             metrics["seconds"] = float(res_pmr["seconds"])
             metrics["acs_ky"] = int(res_pmr["acs_ky"])
+            metrics["acs_ky_by_frame"] = res_pmr["acs_ky_by_frame"]
 
             if rkey in VISTA_REGIMES:
                 ts0 = time.time()
@@ -1094,7 +1063,7 @@ def run_retro_part(
 
             rec["runs"][rkey] = {
                 "r_eff": float(r_eff),
-                "mask_sha256": hashlib.sha256(mask.tobytes()).hexdigest()[:16],
+                "mask_sha256": hashlib.sha256(mask.tobytes()).hexdigest(),
                 "methods": {"promptmr_plus": metrics},
             }
             print(
@@ -1123,6 +1092,7 @@ def run_retro_part(
 
     ordered_records = [completed_by_file[it["file"]] for it in all_items if it["file"] in completed_by_file]
     summary = _build_retro_summary(ordered_records, raw_p2, raw_p3)
+    summary["provenance"] = prov
     _atomic_write_json(os.path.join(a.out_dir, "phase3d_retro_summary.json"), summary)
     print(f"[Retro] Saved summary -> {os.path.join(a.out_dir, 'phase3d_retro_summary.json')}", flush=True)
 
@@ -1316,30 +1286,14 @@ def run_prospective_part(
     ckpt_path = os.path.join(a.out_dir, "phase3d_prospective_raw.json")
     completed_by_file: dict[str, dict] = {}
     skipped_by_file: dict[str, dict] = {}
-    if os.path.isfile(ckpt_path):
-        try:
-            prev = json.load(open(ckpt_path, encoding="utf-8"))
-            if prev.get("promptmr_model_version") != "promptmr_v2":
-                print(
-                    "[Prospective] Ignoring checkpoint without promptmr_model_version=promptmr_v2; starting fresh.",
-                    flush=True,
-                )
-            else:
-                for r in prev.get("records", []):
-                    if all(m in r.get("methods", {}) for m in PROSPECTIVE_METHODS):
-                        completed_by_file[r["file"]] = r
-                for r in prev.get("skipped", []):
-                    skipped_by_file[r["file"]] = r
-                if completed_by_file or skipped_by_file:
-                    print(
-                        f"[Prospective] Resumed {len(completed_by_file)} completed + "
-                        f"{len(skipped_by_file)} skipped scans",
-                        flush=True,
-                    )
-        except Exception as exc:
-            print(f"[Prospective] Warning: could not resume checkpoint ({exc}); starting fresh.", flush=True)
-
-    provenance = _collect_provenance(a.promptmr_cache, a.seed, dev)
+    prov = provenance(a, dev, "prospective", {
+        "patch_size": a.patch_size, "methods": PROSPECTIVE_METHODS, "cohort": selected,
+    }, promptmr=True, nnunet=True)
+    prev = resume(ckpt_path, prov)
+    for r in prev.get("records", []):
+        if all(m in r["methods"] for m in PROSPECTIVE_METHODS):
+            completed_by_file[r["file"]] = r
+    skipped_by_file.update({r["file"]: r for r in prev.get("skipped", [])})
 
     def _save_prospective():
         ordered = [completed_by_file[it["file"]] for it in selected if it["file"] in completed_by_file]
@@ -1349,13 +1303,13 @@ def run_prospective_part(
             "s3_prefix": "data/us_",
             "methods": PROSPECTIVE_METHODS,
             "promptmr_model_version": "promptmr_v2",
-            "provenance": provenance,
+            "provenance": prov,
             "n_completed": len(ordered),
             "n_total": len(selected),
             "records": ordered,
             "skipped": skipped,
         }
-        _atomic_write_json(ckpt_path, payload)
+        _atomic_write_json(ckpt_path, seal(payload))
 
     visual_bundles: dict[str, dict] = {}
     t_all = time.time()
@@ -1429,6 +1383,14 @@ def run_prospective_part(
                 sec = float(res["seconds"])
                 dc_res = _compute_dc_residual(x_hat, k_under, mask, smaps, dev)
             elif mname == "promptmr_plus":
+                widths = window_acs_widths(mask, periodic=False)
+                if not min(widths):
+                    methods_out[mname] = {
+                        "unavailable": "missing shared ACS", "acs_ky": 0,
+                        "acs_ky_by_frame": widths,
+                    }
+                    print(f"  {fn}: PromptMR+ unavailable (missing shared ACS)", flush=True)
+                    continue
                 res = reconstruct_2dt_promptmr_plus(
                     promptmr_model, k_under, mask, device=dev, compute_sens_per_coil=True,
                     periodic=False,
@@ -1466,6 +1428,7 @@ def run_prospective_part(
             mets["recon_seconds"] = float(sec)
             if mname == "promptmr_plus":
                 mets["acs_ky"] = int(res["acs_ky"])
+                mets["acs_ky_by_frame"] = res["acs_ky_by_frame"]
             methods_out[mname] = mets
             scan_rss[mname] = np.asarray(rss, dtype=np.float32).copy()
             scan_pred[mname] = np.asarray(seg_out["pred"], dtype=np.uint8).copy()
@@ -1477,7 +1440,7 @@ def run_prospective_part(
 
         struct = np.ones((5, 5), dtype=bool)
         union_heart_roi = None
-        for pm in ("llr_gd_fista", "llr_gd_vamp", "sure_llr_fista"):
+        for pm in PROSPECTIVE_METHODS:
             if pm not in scan_pred:
                 continue
             fg = scan_pred[pm] > 0
@@ -1492,7 +1455,7 @@ def run_prospective_part(
             first_rss = next(iter(scan_rss.values()))
             union_heart_roi = np.ones(first_rss.shape, dtype=bool)
         for mname in PROSPECTIVE_METHODS:
-            if mname not in methods_out:
+            if mname not in scan_rss:
                 continue
             mets = methods_out[mname]
             mets["tenengrad_heart"] = float(_tenengrad_heart(scan_rss[mname], union_heart_roi))
@@ -1515,7 +1478,7 @@ def run_prospective_part(
             "r_eff": float(r_eff),
             "mask_mean": float(mask.mean()),
             "has_noise_prescan": bool(sl.meta["has_noise_prescan"]),
-            "mask_sha256": hashlib.sha256(mask.tobytes()).hexdigest()[:16],
+            "mask_sha256": hashlib.sha256(mask.tobytes()).hexdigest(),
             "peak_vram_mb": (
                 float(torch.cuda.max_memory_allocated(dev) / (1024 ** 2))
                 if dev.type == "cuda"
@@ -1572,6 +1535,7 @@ def run_prospective_part(
     ordered_records = [completed_by_file[it["file"]] for it in selected if it["file"] in completed_by_file]
     skipped = [skipped_by_file[it["file"]] for it in selected if it["file"] in skipped_by_file]
     summary = _build_prospective_summary(ordered_records, skipped, selected, len(full_manifest))
+    summary["provenance"] = prov
     _atomic_write_json(os.path.join(a.out_dir, "phase3d_prospective_summary.json"), summary)
     print(
         f"[Prospective] Saved summary -> {os.path.join(a.out_dir, 'phase3d_prospective_summary.json')}",
@@ -1620,30 +1584,20 @@ def main():
     nnunet_ckpt = ensure_nnunet_acdc_2d_checkpoint(cache_dir=a.nnunet_cache, fold=0)
     print(f"Official nnU-Net 2D checkpoint ready: {nnunet_ckpt}", flush=True)
     promptmr_model = load_promptmr_plus_cmr24(a.promptmr_cache, device=dev)
+    a.nnunet_ckpt = nnunet_ckpt
     nnunet_model = load_nnunet_acdc_2d(checkpoint_path=nnunet_ckpt, device=dev)
 
     retro_summary = None
     prospective_summary = None
     retro_summary_path = os.path.join(a.out_dir, "phase3d_retro_summary.json")
-    prospective_summary_path = os.path.join(a.out_dir, "phase3d_prospective_summary.json")
 
     if a.run_retro:
         run_retro_part(a, dev, promptmr_model, nnunet_model)
         if os.path.isfile(retro_summary_path):
             retro_summary = json.load(open(retro_summary_path, encoding="utf-8"))
-    elif os.path.isfile(retro_summary_path):
-        try:
-            retro_summary = json.load(open(retro_summary_path, encoding="utf-8"))
-        except Exception:
-            retro_summary = None
 
     if a.run_prospective:
         prospective_summary = run_prospective_part(a, dev, promptmr_model, nnunet_model)
-    elif os.path.isfile(prospective_summary_path):
-        try:
-            prospective_summary = json.load(open(prospective_summary_path, encoding="utf-8"))
-        except Exception:
-            prospective_summary = None
 
     rep = _write_phase3d_report(a.out_dir, retro_summary, prospective_summary)
     print(f"Saved report -> {rep}", flush=True)

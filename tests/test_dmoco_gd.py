@@ -323,3 +323,87 @@ def test_pre_shrinkage_raw_and_dynamic_ranks():
         assert k in ranks
         assert np.isfinite(ranks[k])
     assert ranks["dyn_eff_rank"] > ranks["eff_rank"]
+
+
+def test_inverse_cell_reversal_hidden_by_centered_differences():
+    # Grid x coordinates [0,2,1,3] reverse the middle interval.
+    fwd = torch.zeros(1, 2, 4, 4, dtype=torch.float64)
+    inv = fwd.clone()
+    inv[:, 0] = torch.tensor([0., 1., -1., 0.], dtype=torch.float64) * (2 / 3)
+    stats = compute_jacobian_and_inv_consistency(fwd, inv)
+    assert stats["min_det_j_fwd"] == 1
+    assert stats["min_det_j_inv"] == -1
+    assert abs(stats["fold_pct"] - 100 / 3) < 1e-9
+
+
+def test_geometry_guard_and_interpolated_flow_on_anchored_counterexample():
+    from inr4d.recon.dmoco_gd import _flow_pair, _guard_motion, _query_inverse
+
+    H, W = 136, 192
+    u = torch.randn(1, 2, H // 4, W // 4, generator=torch.Generator().manual_seed(1)) * 0.02
+    c = torch.tensor([[1.], [0.]])
+    v = build_anchored_velocity(u, c, 1, H, W)
+    assert compute_jacobian_and_inv_consistency(*_flow_pair(v, 5))["min_det_j_inv"] < 0
+    stats = {}
+    inv = _query_inverse(v, 5, stats)
+    assert stats["velocity_scales"][0] < 1 and stats["velocity_scales"][1] == 1
+    assert stats["fold_pct"] == 0 and inv[1].abs().max() == 0
+    assert _guard_motion(u, c, 1, H, W, .12, 5, (torch.zeros_like(u), c.clone()), stats)
+    assert stats["motion_halvings"] > 0
+    v = build_anchored_velocity(u, c, 1, H, W)
+    assert compute_jacobian_and_inv_consistency(*_flow_pair(v, 5))["min_det_j"] > 0
+
+
+def test_normalized_divergence_and_static_dynamic_rank():
+    from inr4d.recon.dmoco_gd import _velocity_divergence
+
+    y, x = torch.meshgrid(torch.linspace(-1., 1., 8, dtype=torch.float64),
+                          torch.linspace(-1., 1., 13, dtype=torch.float64), indexing="ij")
+    assert _velocity_divergence(torch.stack([x, -y])[None]).abs().max() < 1e-14
+    assert (_velocity_divergence(torch.stack([x, y])[None]) - 2).abs().max() < 1e-14
+    a = np.full((4, 4, 18), 0.1 + 0.3j, dtype=np.complex64)
+    ranks = compute_pre_shrinkage_ranks(a, (0, 4, 0, 4, 2, 2), patch_size=4)
+    assert ranks["dyn_eff_rank"] == ranks["dyn_stable_rank"] == 0.
+
+
+def test_scalar_calibration_matches_explicit_cubic_operator_including_border():
+    from inr4d.recon.dmoco_gd import _scalar_warp_attenuation
+
+    d = torch.zeros((1, 2, 4, 4), dtype=torch.float64)
+    d[:, 0] = 1 / 3
+    d[:, 1] = -1 / 6
+    basis = torch.eye(16, dtype=torch.complex128).reshape(4, 4, 16)
+    mat = warp_complex_fwd(basis, d.expand(16, 2, 4, 4))
+    assert abs(_scalar_warp_attenuation(d, 4, 4) - mat.abs().square().sum().item() / 16) < 1e-12
+
+
+def test_single_phase_and_nonnegative_postflow():
+    x = np.tile(np.array([1., 0., 0., 0.]), (4, 4, 1))
+    t = np.arange(0., 8., 2.)
+    rss = posthoc_diffeo_flow_interpolate(x, t, [3.], 8., vel_iters=1)
+    assert rss.shape == (4, 4, 1) and rss.min() >= 0
+    res = dict(Z_lag=x.astype(np.complex64), phi0=np.zeros((4, 4)), t_ref=0,
+               u_basis=np.zeros((1, 2, 2, 2)), c_temp=np.zeros((4, 1)),
+               ss_steps=5, v_max=0.12)
+    node = synthesize_continuous_phases(res, t, [0.], 8.)
+    np.testing.assert_allclose(node, x[..., :1], atol=1e-6)
+
+
+def test_quadratic_backtracking_and_val_isolation(monkeypatch):
+    from inr4d.recon import dmoco_gd
+
+    # Force a severe underestimate of ||A||^2. Here ||A||^2 = 1 exactly.
+    monkeypatch.setattr(dmoco_gd, "power_iter_lipschitz", lambda *a, **kw: (0.1, 0.))
+    rng = np.random.default_rng(2)
+    mask = np.ones((12, 12, 4), dtype=bool)
+    mask[0] = False
+    smaps = np.ones((1, 12, 12), dtype=np.complex64)
+    k = rng.standard_normal((1, *mask.shape)).astype(np.complex64)
+    def run(val):
+        return dmoco_fwd_gd_recon(k * mask, mask, smaps, noise_var=0.05, init_iters=1,
+                                  mode="euler_zero_motion", moco_iters=2, patch_size=4,
+                                  val_mask=~mask, k_val_gt=val)
+    a, b = run(k), run(k * 1e3)
+    assert a["step_lag"] <= 1 and a["data_backtracks"] > 0
+    np.testing.assert_array_equal(a["reconstructed"], b["reconstructed"])
+    assert a["val_k_res"] != b["val_k_res"]

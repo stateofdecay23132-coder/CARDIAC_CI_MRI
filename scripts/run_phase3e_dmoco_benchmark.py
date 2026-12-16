@@ -2,7 +2,7 @@
 
 Resumable, atomic-checkpointed, deterministic runner covering:
   Part 1 (--run-main):      euler_zero_motion vs dmoco_frozen_no_corr on n=36 locked OCMR
-                            (54/34 generalization excluding DEV_SCANS) at R8x/R12x VISTA.
+                            (36/34 generalization excluding DEV_SCANS) at R8x/R12x VISTA.
   Part 2 (--run-ablation):  5 configs on PREREG_9_SCANS at R8x/R12x with strictly isolated
                             held-out 10% outer-ky valK.
   Part 3 (--run-leave50):   spatial R=8 VISTA, only even temporal frames kept before all
@@ -17,10 +17,8 @@ import hashlib
 import json
 import math
 import os
-import subprocess
 import sys
 import time
-from datetime import datetime, timezone
 from typing import Any
 
 import matplotlib
@@ -38,6 +36,7 @@ SRC_DIR = os.path.join(ROOT_DIR, "src")
 if os.path.isdir(SRC_DIR) and SRC_DIR not in sys.path:
     sys.path.insert(0, SRC_DIR)
 
+from scripts.phase3_protocol import provenance, resume, seal
 from inr4d.data.ocmr import load_ocmr_h5
 from inr4d.models.nnunet2d import (
     ensure_nnunet_acdc_2d_checkpoint,
@@ -55,6 +54,7 @@ from inr4d.recon.dmoco_gd import (
     synthesize_continuous_phases,
 )
 from inr4d.recon.multicoil import (
+    estimate_coil_maps_walsh,
     ifft2c_torch,
     make_vista_kt_mask,
     prewhiten_multicoil_kspace,
@@ -135,21 +135,10 @@ def _peak_vram_mb(dev: torch.device) -> float:
     return 0.0
 
 
-def _provenance(seed: int, dev: torch.device) -> dict:
-    git_sha = subprocess.run(
-        ["git", "rev-parse", "HEAD"],
-        cwd=ROOT_DIR,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
-    return {
-        "git_sha": git_sha,
-        "seed": int(seed),
-        "config": dict(DMOCO_FROZEN_CFG),
-        "device": str(dev),
-        "timestamp_utc": datetime.now(timezone.utc).isoformat(),
-    }
+def _timer(dev: torch.device) -> float:
+    if dev.type == "cuda":
+        torch.cuda.synchronize(dev)
+    return time.perf_counter()
 
 
 def _paired_stats(model_vals: np.ndarray, ref_vals: np.ndarray, direction: float) -> dict:
@@ -233,7 +222,9 @@ def _sense_mets(x_or_mag: np.ndarray, smaps: np.ndarray | None, gt_sense: np.nda
     }
 
 
-def _noise_gt_sense(smaps: np.ndarray, imgs_gt: np.ndarray) -> np.ndarray:
+def _reference_sense(k_full_white, imgs_gt, dev):
+    """Evaluation only. Fit reference Walsh maps to the fully sampled evaluation frames."""
+    smaps = estimate_coil_maps_walsh(k_full_white, is_kspace=True, kernel_size=9, device=dev)
     return np.abs(
         np.sum(np.conj(smaps)[..., None] * imgs_gt, axis=0)
     ).astype(np.float64)
@@ -279,6 +270,17 @@ def _summarize_main_cohort(
                     dtype=np.float64,
                 )
                 mechan[mk] = _stat_entry(arr)
+            diagnostics = [r["runs"][rkey]["methods"][mname] for r in recs_r]
+            for key in ("min_det_j", "fold_pct", "inv_cons_mean_px", "inv_cons_max_px",
+                        "motion_halvings", "rejected_updates"):
+                mechan[key] = _stat_entry([x["jac"][key] for x in diagnostics])
+            mechan["lowest_det"] = min(x["jac"]["min_det_j"] for x in diagnostics)
+            mechan["stopped_scans"] = sum(x["jac"]["rejected_updates"] > 0 for x in diagnostics)
+            for control in ("eul", "lag", "ctrl_wrong_warp", "ctrl_shuffled_mean"):
+                for rank in ("eff_rank", "dyn_eff_rank"):
+                    mechan[f"{control}_{rank}"] = _stat_entry(
+                        [x["ranks_t5"][control][rank] for x in diagnostics]
+                    )
             m_stats["mechanistic"] = mechan
             methods_stats[mname] = m_stats
 
@@ -357,8 +359,11 @@ def run_main_part(a: argparse.Namespace, dev: torch.device, nnunet_model: torch.
     items = p2_records[:1] if a.smoke else p2_records
     ckpt_path = os.path.join(a.out_dir, "phase3e_main_raw.json")
     completed_by_file: dict[str, dict] = {}
-    if os.path.isfile(ckpt_path):
-        prev = json.load(open(ckpt_path, encoding="utf-8"))
+    prov = provenance(a, dev, "main", {
+        "dmoco": DMOCO_FROZEN_CFG, "methods": MAIN_METHODS, "regimes": MAIN_REGIMES, "dev": DEV_SCANS,
+    }, nnunet=True)
+    prev = resume(ckpt_path, prov)
+    if prev:
         for r in prev.get("records", []):
             if all(
                 rk in r.get("runs", {})
@@ -368,7 +373,6 @@ def run_main_part(a: argparse.Namespace, dev: torch.device, nnunet_model: torch.
                 completed_by_file[r["file"]] = r
         if completed_by_file:
             print(f"[Main] Resumed {len(completed_by_file)}/{len(items)} scans", flush=True)
-    prov = _provenance(a.seed, dev)
 
     def _save():
         ordered = [completed_by_file[it["file"]] for it in items if it["file"] in completed_by_file]
@@ -380,7 +384,7 @@ def run_main_part(a: argparse.Namespace, dev: torch.device, nnunet_model: torch.
             "n_total": len(items),
             "records": ordered,
         }
-        _atomic_write_json(ckpt_path, payload)
+        _atomic_write_json(ckpt_path, seal(payload))
 
     t_all = time.time()
     for pos, item in enumerate(items, 1):
@@ -421,13 +425,13 @@ def run_main_part(a: argparse.Namespace, dev: torch.device, nnunet_model: torch.
         for rkey in MAIN_REGIMES:
             accel = 8.0 if rkey == "R8x_vista" else 12.0
             mask, r_eff = make_vista_kt_mask(H, W, T, accel=accel, pe_axis=0)
-            mask_sha = hashlib.sha256(mask.tobytes()).hexdigest()[:16]
-            k_under, smaps, _, imgs_gt, roi_box, v_noise = prepare_case_whitened(
+            mask_sha = hashlib.sha256(mask.tobytes()).hexdigest()
+            k_under, smaps, x_gt, imgs_gt, roi_box, v_noise = prepare_case_whitened(
                 sl.kspace, sl.noise_samples, mask, device=str(dev)
             )
             gt_rss_f64 = np.sqrt(np.sum(np.abs(imgs_gt) ** 2, axis=0)).astype(np.float64)
             gt_rss_r = gt_rss_f64.astype(np.float32)
-            gt_sense = _noise_gt_sense(smaps, imgs_gt)
+            gt_sense = np.abs(x_gt).astype(np.float64)
             run_methods: dict[str, Any] = {}
             for mname in MAIN_METHODS:
                 mode = "euler_zero_motion" if mname == "euler_zero_motion" else "frozen"
@@ -485,6 +489,7 @@ def run_main_part(a: argparse.Namespace, dev: torch.device, nnunet_model: torch.
                     "train_k_res": float(res["train_k_res"]),
                     "v_lag": float(res["v_lag"]),
                     "step_lag": float(res["step_lag"]),
+                    "data_backtracks": res["data_backtracks"],
                     "jac": res["jac"],
                     "ranks_t5": res["ranks_t5"],
                     "mask_sha256": mask_sha,
@@ -568,7 +573,9 @@ def _summarize_ablation(records: list[dict]) -> dict:
     )
     for rkey in MAIN_REGIMES:
         recs_r = [r for r in records if rkey in r.get("runs", {})]
-        reg_out: dict[str, Any] = {"n": len(recs_r), "configs": {}}
+        effective = [r["runs"][rkey]["r_eff_train"] for r in recs_r]
+        reg_out: dict[str, Any] = {"n": len(recs_r), "configs": {},
+                                   "r_eff_train": _stat_entry(effective)}
         for cname in config_names:
             c_out = {}
             for mk in metric_keys:
@@ -597,8 +604,11 @@ def run_ablation_part(a: argparse.Namespace, dev: torch.device) -> dict:
     ckpt_path = os.path.join(a.out_dir, "phase3e_ablation_raw.json")
     completed_by_file: dict[str, dict] = {}
     config_names = [c[0] for c in ABLATION_CONFIGS]
-    if os.path.isfile(ckpt_path):
-        prev = json.load(open(ckpt_path, encoding="utf-8"))
+    prov = provenance(a, dev, "ablation", {
+        "dmoco": DMOCO_FROZEN_CFG, "methods": ABLATION_CONFIGS, "regimes": MAIN_REGIMES, "scans": scans,
+    })
+    prev = resume(ckpt_path, prov)
+    if prev:
         for r in prev.get("records", []):
             if all(
                 rk in r.get("runs", {})
@@ -608,7 +618,6 @@ def run_ablation_part(a: argparse.Namespace, dev: torch.device) -> dict:
                 completed_by_file[r["file"]] = r
         if completed_by_file:
             print(f"[Ablation] Resumed {len(completed_by_file)}/{len(scans)} scans", flush=True)
-    prov = _provenance(a.seed, dev)
 
     def _save():
         ordered = [completed_by_file[fn] for fn in scans if fn in completed_by_file]
@@ -620,7 +629,7 @@ def run_ablation_part(a: argparse.Namespace, dev: torch.device) -> dict:
             "n_total": len(scans),
             "records": ordered,
         }
-        _atomic_write_json(ckpt_path, payload)
+        _atomic_write_json(ckpt_path, seal(payload))
 
     t_all = time.time()
     for pos, fn in enumerate(scans, 1):
@@ -643,7 +652,7 @@ def run_ablation_part(a: argparse.Namespace, dev: torch.device) -> dict:
             accel = 8.0 if rkey == "R8x_vista" else 12.0
             base_mask, r_eff = make_vista_kt_mask(H, W, T, accel=accel, pe_axis=0)
             train_mask, val_mask = _build_val_mask(base_mask, a.seed)
-            train_sha = hashlib.sha256(train_mask.tobytes()).hexdigest()[:16]
+            train_sha = hashlib.sha256(train_mask.tobytes()).hexdigest()
             k_train_raw = np.where(train_mask[None, :, :, :], sl.kspace, 0.0).astype(np.complex64)
             k_train, sm_train, _, imgs_gt_tr, roi_box, v_noise = prepare_case_whitened(
                 k_train_raw, sl.noise_samples, train_mask, device=str(dev)
@@ -656,7 +665,7 @@ def run_ablation_part(a: argparse.Namespace, dev: torch.device) -> dict:
                 torch.as_tensor(k_full_white, device=dev), dims=(-3, -2)
             ).cpu().numpy()
             gt_rss_eval = np.sqrt(np.sum(np.abs(imgs_gt_eval) ** 2, axis=0)).astype(np.float64)
-            gt_sense_eval = _noise_gt_sense(sm_train, imgs_gt_eval)
+            gt_sense_eval = _reference_sense(k_full_white, imgs_gt_eval, dev)
             k_val_gt = np.where(val_mask[None, :, :, :], k_full_white, 0.0).astype(np.complex64)
             run_methods: dict[str, Any] = {}
             for cname, mode, noise_mode in ABLATION_CONFIGS:
@@ -695,7 +704,10 @@ def run_ablation_part(a: argparse.Namespace, dev: torch.device) -> dict:
                     "v_lag": float(res["v_lag"]),
                     "L_v": float(res["L_v"]),
                     "seconds": float(res["seconds"]),
+                    "jac": res["jac"],
+                    "data_backtracks": res["data_backtracks"],
                     "val_mask_frac": float(val_mask.mean()),
+                    "val_frac_of_acquired": float(val_mask.sum() / base_mask.sum()),
                     "n_val_entries": int(val_mask.sum()),
                     "mask_sha256": train_sha,
                 }
@@ -710,6 +722,8 @@ def run_ablation_part(a: argparse.Namespace, dev: torch.device) -> dict:
             rec["runs"][rkey] = {
                 "r_eff": float(r_eff),
                 "mask_sha256": train_sha,
+                "val_mask_sha256": hashlib.sha256(val_mask.tobytes()).hexdigest(),
+                "r_eff_train": float(1.0 / train_mask.mean()),
                 "methods": run_methods,
             }
             del k_train, sm_train, imgs_gt_tr, k_train_raw, k_full_white, imgs_gt_eval
@@ -842,6 +856,11 @@ def _summarize_leave50(records: list[dict]) -> dict:
                 "n": int(ok.sum()),
             }
         out["methods"][mname] = m_out
+        query_stats = [r["runs"]["R8x_vista_leave50"]["methods"][mname]["query_jac"]
+                       for r in records if "query_jac" in r["runs"]["R8x_vista_leave50"]["methods"][mname]]
+        if query_stats:
+            m_out["min_query_det"] = min(j["min_det_j"] for j in query_stats)
+            m_out["limited_phases"] = sum(s < 1 for j in query_stats for s in j["velocity_scales"])
     return out
 
 
@@ -916,8 +935,11 @@ def run_leave50_part(
     scans = PREREG_9_SCANS[:1] if a.smoke else list(PREREG_9_SCANS)
     ckpt_path = os.path.join(a.out_dir, "phase3e_leave50_raw.json")
     completed_by_file: dict[str, dict] = {}
-    if os.path.isfile(ckpt_path):
-        prev = json.load(open(ckpt_path, encoding="utf-8"))
+    prov = provenance(a, dev, "leave50", {
+        "dmoco": DMOCO_FROZEN_CFG, "methods": LEAVE50_METHODS, "scans": scans,
+    }, promptmr=True)
+    prev = resume(ckpt_path, prov)
+    if prev:
         for r in prev.get("records", []):
             if (
                 "R8x_vista_leave50" in r.get("runs", {})
@@ -929,7 +951,6 @@ def run_leave50_part(
                 completed_by_file[r["file"]] = r
         if completed_by_file:
             print(f"[Leave50] Resumed {len(completed_by_file)}/{len(scans)} scans", flush=True)
-    prov = _provenance(a.seed, dev)
 
     def _save():
         ordered = [completed_by_file[fn] for fn in scans if fn in completed_by_file]
@@ -940,7 +961,7 @@ def run_leave50_part(
             "n_total": len(scans),
             "records": ordered,
         }
-        _atomic_write_json(ckpt_path, payload)
+        _atomic_write_json(ckpt_path, seal(payload))
 
     t_all = time.time()
     for pos, fn in enumerate(scans, 1):
@@ -964,7 +985,7 @@ def run_leave50_part(
         # Strictly isolate even frames BEFORE any whitening/coil/normalization/init/motion/recon
         k_even_raw = np.asarray(sl.kspace[:, :, :, even_idx], dtype=np.complex64)
         mask_even, r_eff_even = make_vista_kt_mask(H, W, T_even, accel=8.0, pe_axis=0)
-        mask_sha = hashlib.sha256(mask_even.tobytes()).hexdigest()[:16]
+        mask_sha = hashlib.sha256(mask_even.tobytes()).hexdigest()
         k_under_even, smaps_even, _, imgs_gt_even, roi_box, v_noise = prepare_case_whitened(
             k_even_raw, sl.noise_samples, mask_even, device=str(dev)
         )
@@ -974,7 +995,7 @@ def run_leave50_part(
         cfg = DMOCO_FROZEN_CFG
         run_methods: dict[str, Any] = {}
 
-        t0 = time.time()
+        t0 = _timer(dev)
         res_fista = llr_gd_fista_recon(
             k_under_even, mask_even, smaps_even,
             noise_var=v_noise,
@@ -985,20 +1006,27 @@ def run_leave50_part(
             seed=a.seed,
         )
         x_fista = res_fista["reconstructed"]
-        sec_fista = float(res_fista["seconds"])
+        sec_fista = _timer(dev) - t0
+        t0 = _timer(dev)
         x_lin = _interp_temporal_complex(x_fista, t_meas, t_query, T_total, "linear", periodic=True)
+        sec_lin = sec_fista + _timer(dev) - t0
+        t0 = _timer(dev)
         x_cub = _interp_temporal_complex(x_fista, t_meas, t_query, T_total, "cubic", periodic=True)
+        sec_cub = sec_fista + _timer(dev) - t0
+        post_jac, pmr_jac, dmoco_jac = {}, {}, {}
+        t0 = _timer(dev)
         x_post = posthoc_diffeo_flow_interpolate(
             x_fista, t_meas, t_query, T_total,
             rank_k=int(cfg["rank_k"]),
             grid_ds=int(cfg["grid_ds"]),
             vel_iters=int(cfg["vel_iters"]),
             periodic=True,
+            diagnostics=post_jac,
             device=dev,
         )
-        sec_post = time.time() - t0
+        sec_post = sec_fista + _timer(dev) - t0
 
-        t_p0 = time.time()
+        t_p0 = _timer(dev)
         res_pmr = reconstruct_2dt_promptmr_plus(
             promptmr_model, k_under_even, mask_even, device=dev, compute_sens_per_coil=True
         )
@@ -1009,9 +1037,11 @@ def run_leave50_part(
             grid_ds=int(cfg["grid_ds"]),
             vel_iters=int(cfg["vel_iters"]),
             periodic=True,
+            diagnostics=pmr_jac,
             device=dev,
         )
-        sec_pmr = time.time() - t_p0
+        sec_pmr = _timer(dev) - t_p0
+        t_d0 = _timer(dev)
 
         res_dmoco = dmoco_fwd_gd_recon(
             k_under_even, mask_even, smaps_even,
@@ -1039,8 +1069,11 @@ def run_leave50_part(
             query_times=t_query,
             T_total=T_total,
             periodic=True,
+            diagnostics=dmoco_jac,
             device=dev,
         )
+
+        sec_dmoco = _timer(dev) - t_d0
 
         # Evaluation GT on held-out odd frames, whitened with the SAME even-derived W_mat
         k_even_masked_raw = np.where(
@@ -1055,35 +1088,40 @@ def run_leave50_part(
             torch.as_tensor(k_odd_white, device=dev), dims=(-3, -2)
         ).cpu().numpy()
         gt_rss_odd = np.sqrt(np.sum(np.abs(imgs_gt_odd) ** 2, axis=0)).astype(np.float64)
-        gt_sense_odd = _noise_gt_sense(smaps_even, imgs_gt_odd)
+        gt_sense_odd = _reference_sense(k_odd_white, imgs_gt_odd, dev)
 
         def _rss_complex(x_c: np.ndarray) -> np.ndarray:
             return _rss_from_xhat(x_c, smaps_even).astype(np.float64)
 
         run_methods["gd_fista_linear"] = {
             **_eval_leave50_method(_rss_complex(x_lin), gt_rss_odd, gt_sense_odd, x_lin, roi_box),
-            "seconds": sec_fista,
+            "seconds": sec_lin,
         }
         run_methods["gd_fista_cubic"] = {
             **_eval_leave50_method(_rss_complex(x_cub), gt_rss_odd, gt_sense_odd, x_cub, roi_box),
-            "seconds": sec_fista,
+            "seconds": sec_cub,
         }
         run_methods["gd_fista_postflow"] = {
             **_eval_leave50_method(_rss_complex(x_post), gt_rss_odd, gt_sense_odd, x_post, roi_box),
             "seconds": sec_post,
+            "query_jac": post_jac,
         }
         run_methods["promptmr_plus_postflow"] = {
             **_eval_leave50_method(
                 rss_pmr_odd.astype(np.float64), gt_rss_odd, gt_sense_odd, None, roi_box
             ),
             "seconds": sec_pmr,
+            "query_jac": pmr_jac,
+            "acs_ky_by_frame": res_pmr["acs_ky_by_frame"],
             "acs_ky": int(res_pmr["acs_ky"]),
         }
         run_methods["dmoco_frozen_continuous"] = {
             **_eval_leave50_method(
                 _rss_complex(x_dmoco_odd), gt_rss_odd, gt_sense_odd, x_dmoco_odd, roi_box
             ),
-            "seconds": float(res_dmoco["seconds"]),
+            "seconds": sec_dmoco,
+            "query_jac": dmoco_jac,
+            "data_backtracks": res_dmoco["data_backtracks"],
             "L_v": float(res_dmoco["L_v"]),
             "jac": res_dmoco["jac"],
             "train_k_res": float(res_dmoco["train_k_res"]),
@@ -1128,6 +1166,7 @@ def run_leave50_part(
             "runs": {
                 "R8x_vista_leave50": {
                     "r_eff": float(r_eff_even),
+                    "r_combined": float(r_eff_even * T / T_even),
                     "mask_sha256": mask_sha,
                     "methods": run_methods,
                 }
@@ -1147,9 +1186,11 @@ def run_leave50_part(
         _empty_cache_if_cuda(dev)
 
     ordered = [completed_by_file[fn] for fn in scans if fn in completed_by_file]
+    combined = [r["runs"]["R8x_vista_leave50"]["r_combined"] for r in ordered]
     summary = {
         "provenance": prov,
         "n_completed": len(ordered),
+        "r_combined_range": [round(min(combined), 3), round(max(combined), 3)] if combined else [],
         "methods": LEAVE50_METHODS,
         "aggregate": _summarize_leave50(ordered),
     }
@@ -1176,6 +1217,10 @@ def _write_phase3e_report(
         f"`{list(PREREG_9_SCANS)}`; dev scans excluded from generalization cohort: `{list(DEV_SCANS)}`."
     )
     md.append("")
+    md.append("SENSE magnitude references use Walsh maps from fully sampled evaluation frames only. "
+              "Jacobian quantiles use the lower of both maps’ minimum corner determinants per cell. "
+              "Leave50 times include reconstruction and synthesis.")
+    md.append("")
     md.append("## Part 1: Main n=36/34 Frozen DMoCo-Fwd-GD vs Euler Zero-Motion + Locked LLR-GD")
     md.append("")
     if main_summary is not None:
@@ -1200,6 +1245,17 @@ def _write_phase3e_report(
                         f"{_fmt_stat(ms.get('abs_lv_fac_err_auto_pp', {}))} | "
                         f"{_fmt_stat(ms.get('seconds', {}))} |"
                     )
+                md.append("")
+                qc = rdata["methods"]["dmoco_frozen_no_corr"]["mechanistic"]
+                md.append(f"Minimum cell determinant {qc['lowest_det']:.6f}. "
+                          f"Motion stopped at the last feasible iterate on {qc['stopped_scans']}/{rdata['n']} scans. "
+                          f"Mean inverse consistency error {qc['inv_cons_mean_px']['mean']:.4f} px.")
+                md.append("")
+                md.append("| T5 control | Effective rank | Centered effective rank |")
+                md.append("|---|---:|---:|")
+                for control in ("eul", "lag", "ctrl_wrong_warp", "ctrl_shuffled_mean"):
+                    md.append(f"| {control} | {qc[control + '_eff_rank']['mean']:.4f} | "
+                              f"{qc[control + '_dyn_eff_rank']['mean']:.4f} |")
                 md.append("")
                 md.append("| Metric | Comparator | DMoCo-Frozen | Ref | Δ [95% CI] | Wins | p (Wilcoxon) |")
                 md.append("|---|---|---:|---:|---:|---:|---:|")
@@ -1227,6 +1283,8 @@ def _write_phase3e_report(
         for rkey, rdata in agg.get("regimes", {}).items():
             md.append(f"### `{rkey}` (`n = {rdata.get('n', 0)}`)")
             md.append("")
+            md.append(f"Mean acceleration after validation holdout {_fmt_stat(rdata['r_eff_train'])}×.")
+            md.append("")
             md.append("| Config | RSS PSNR | SENSE PSNR | HFEN | train_k_res | val_k_res | v_lag | L_v | Time (s) |")
             md.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|")
             for cname, cstats in rdata.get("configs", {}).items():
@@ -1248,6 +1306,8 @@ def _write_phase3e_report(
     md.append("## Part 3: Leave-50%-Phases-Out Continuous Synthesis (R=8x VISTA)")
     md.append("")
     if leave_summary is not None:
+        md.append(f"Combined acceleration range {leave_summary['r_combined_range']} (including omitted phases).")
+        md.append("")
         md.append("| Method | RSS PSNR ROI | SENSE PSNR ROI | HFEN ROI | SSIM ROI | Time (s) |")
         md.append("|---|---:|---:|---:|---:|---:|")
         for mname, ms in leave_summary.get("aggregate", {}).get("methods", {}).items():
@@ -1258,6 +1318,11 @@ def _write_phase3e_report(
                 f"{_fmt_stat(ms.get('ssim_roi', {}), '.4f')} | "
                 f"{_fmt_stat(ms.get('seconds', {}))} |"
             )
+        md.append("")
+        for name, stats in leave_summary["aggregate"]["methods"].items():
+            if "limited_phases" in stats:
+                md.append(f"- {name} had {stats['limited_phases']} velocity-limited query phases "
+                          f"and a minimum query determinant of {stats['min_query_det']:.6f}.")
         md.append("")
         md.append(
             "Figure: `fig_phase3e_leave50_synthesis.png` (300 DPI, `fs_0111_0_55T`, "
@@ -1307,22 +1372,17 @@ def main():
     leave_summary = None
     if a.run_main:
         nnunet_ckpt = ensure_nnunet_acdc_2d_checkpoint(cache_dir=a.nnunet_cache, fold=0)
+        a.nnunet_ckpt = nnunet_ckpt
         nnunet_model = load_nnunet_acdc_2d(checkpoint_path=nnunet_ckpt, device=dev)
         main_summary = run_main_part(a, dev, nnunet_model)
         del nnunet_model
         gc.collect()
         _empty_cache_if_cuda(dev)
-    else:
-        sp = os.path.join(a.out_dir, "phase3e_main_summary.json")
-        if os.path.isfile(sp):
-            main_summary = json.load(open(sp, encoding="utf-8"))
+
 
     if a.run_ablation:
         abl_summary = run_ablation_part(a, dev)
-    else:
-        sp = os.path.join(a.out_dir, "phase3e_ablation_summary.json")
-        if os.path.isfile(sp):
-            abl_summary = json.load(open(sp, encoding="utf-8"))
+
 
     if a.run_leave50:
         promptmr_model = load_promptmr_plus_cmr24(a.promptmr_cache, device=dev)
@@ -1330,10 +1390,7 @@ def main():
         del promptmr_model
         gc.collect()
         _empty_cache_if_cuda(dev)
-    else:
-        sp = os.path.join(a.out_dir, "phase3e_leave50_summary.json")
-        if os.path.isfile(sp):
-            leave_summary = json.load(open(sp, encoding="utf-8"))
+
 
     rep = _write_phase3e_report(a.out_dir, main_summary, abl_summary, leave_summary)
     print(f"Saved report -> {rep}", flush=True)

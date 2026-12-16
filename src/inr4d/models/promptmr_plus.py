@@ -6,6 +6,7 @@ CMRxRecon 2024 cardiac checkpoint loaded with `strict=True` (fail loud on any mi
 
 from __future__ import annotations
 
+import copy
 import importlib
 import os
 import subprocess
@@ -118,28 +119,46 @@ def load_promptmr_plus_cmr24(
 
 
 def measure_contiguous_acs_lines(mask_ky_t: np.ndarray) -> int:
-    """Measure contiguous sampled phase-encode ACS lines around center ky = Ky // 2."""
+    """Largest fully acquired interval placed as in PromptMR KspaceACSExtractor."""
     arr = np.asarray(mask_ky_t, dtype=bool)
-    ky = arr.all(axis=-1)
-    if int(ky.sum()) < 4:
-        ky = arr.any(axis=-1)
-    Ky = int(ky.shape[0])
-    cy = Ky // 2
-    if bool(ky[cy]):
-        up = 0
-        i = cy - 1
-        while i >= 0 and bool(ky[i]):
-            up += 1
-            i -= 1
-        down = 0
-        i = cy + 1
-        while i < Ky and bool(ky[i]):
-            down += 1
-            i += 1
-        acs = max(2 * min(up, down) + 1, 4)
-    else:
-        acs = 4
-    return int(min(acs, Ky))
+    if arr.ndim != 2 or not arr.shape[1]:
+        raise ValueError("Expected a [Ky, T] mask with at least one frame")
+    common = arr.all(axis=1)
+    ky = len(common)
+    # The intervals are nested, including for even widths and odd Ky.
+    for width in range(1, ky + 1):
+        start = (ky - width + 1) // 2
+        if not common[start:start + width].all():
+            return width - 1
+    return ky
+
+
+def window_acs_widths(mask: np.ndarray, periodic: bool) -> list[int]:
+    """An ACS line must be complete across readout and all five input frames."""
+    complete = np.asarray(mask, dtype=bool).all(axis=1)
+    return [measure_contiguous_acs_lines(complete[:, _window(t, complete.shape[1], periodic)])
+            for t in range(complete.shape[1])]
+
+
+def _window(t: int, total: int, periodic: bool) -> list[int]:
+    return [i % total if periodic else min(max(i, 0), total - 1)
+            for i in range(t - 2, t + 3)]
+
+
+class _FixedSensitivity(torch.nn.Module):
+    """External Walsh ablation only. One [C, Ky, Kx] map shared by five frames."""
+
+    def __init__(self, smaps, device):
+        super().__init__()
+        maps = torch.as_tensor(smaps, dtype=torch.complex64, device=device)
+        norm = torch.linalg.vector_norm(maps, dim=0)
+        if not torch.isfinite(norm).all() or (norm <= 0).any():
+            raise ValueError("Invalid external coil sensitivity norm")
+        maps = (maps / norm).transpose(1, 2).repeat(5, 1, 1)[None]
+        self.register_buffer("maps", torch.view_as_real(maps).contiguous())
+
+    def forward(self, *args, **kwargs):
+        return self.maps
 
 
 def reconstruct_2dt_promptmr_plus(
@@ -149,6 +168,7 @@ def reconstruct_2dt_promptmr_plus(
     device: str | torch.device = "cuda",
     compute_sens_per_coil: bool = True,
     periodic: bool = True,
+    external_smaps: np.ndarray | None = None,
 ) -> dict:
     """Run zero-shot PromptMR+ on `[C, Ky, Kx, T]` complex k-space and `[Ky, Kx, T]` mask.
 
@@ -162,18 +182,29 @@ def reconstruct_2dt_promptmr_plus(
     m_in = np.asarray(mask, dtype=bool)
     C, Ky, Kx, T = k_in.shape
 
-    acs_ky = measure_contiguous_acs_lines(m_in[:, 0, :])
-    num_low_freq = torch.tensor([acs_ky], dtype=torch.long, device=dev)
+    if m_in.shape != (Ky, Kx, T) or not T:
+        raise ValueError("Incompatible or empty PromptMR+ mask")
+    widths = window_acs_widths(m_in, periodic)
+    if external_smaps is not None:
+        if external_smaps.shape != (C, Ky, Kx) or not m_in.any():
+            raise ValueError("Expected measured data and [C, Ky, Kx] external maps")
+        if "sens_net" not in model._modules:
+            raise TypeError("Expected a PromptMR+ model with a sens_net module")
+        # Share the immutable cascades without modifying the loaded checkpoint.
+        model = copy.copy(model)
+        model._modules = model._modules.copy()
+        model.sens_net = _FixedSensitivity(external_smaps, dev).eval()
+        k_in = np.where(m_in[None], k_in, 0)
+    elif not min(widths):
+        raise ValueError(f"No common central ACS in window at frame {widths.index(0)}")
 
     k_tr = np.transpose(k_in, (0, 2, 1, 3))       # [C, Kx, Ky, T]
     m_tr = np.transpose(m_in, (1, 0, 2))          # [Kx, Ky, T]
     rss_out = np.zeros((Ky, Kx, T), dtype=np.float32)
 
     for t in range(T):
-        if periodic:
-            adj = [(t + dt) % T for dt in (-2, -1, 0, 1, 2)]
-        else:
-            adj = [min(max(t + dt, 0), T - 1) for dt in (-2, -1, 0, 1, 2)]
+        adj = _window(t, T, periodic)
+        num_low_freq = torch.tensor([widths[t]], dtype=torch.long, device=dev)
         k_adj = np.stack([k_tr[:, :, :, ti] for ti in adj], axis=0).reshape(1, 5 * C, Kx, Ky)
         k_t = torch.view_as_real(torch.as_tensor(k_adj, dtype=torch.complex64, device=dev))
         m_adj = np.stack(
@@ -197,7 +228,8 @@ def reconstruct_2dt_promptmr_plus(
     return {
         "rss_reconstructed": rss_out,
         "seconds": float(elapsed),
-        "acs_ky": int(acs_ky),
+        "acs_ky": min(widths),
+        "acs_ky_by_frame": widths,
     }
 
 
@@ -208,5 +240,6 @@ __all__ = [
     "ensure_promptmr_plus_assets",
     "load_promptmr_plus_cmr24",
     "measure_contiguous_acs_lines",
+    "window_acs_widths",
     "reconstruct_2dt_promptmr_plus",
 ]

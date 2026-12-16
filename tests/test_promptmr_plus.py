@@ -10,6 +10,7 @@ from torch import nn
 from inr4d.models.promptmr_plus import (
     _extract_promptmr_state_dict,
     measure_contiguous_acs_lines,
+    window_acs_widths,
     reconstruct_2dt_promptmr_plus,
 )
 from inr4d.recon.multicoil import make_vd_kt_mask, make_vista_kt_mask
@@ -31,41 +32,30 @@ def test_extract_promptmr_state_dict_filters_loss_and_rejects_unexpected():
         })
 
 
-def test_measure_contiguous_acs_lines_synthetic_vista_and_vd():
-    H, W, T = 64, 32, 10
-    for mask, _ in (
-        make_vista_kt_mask(H, W, T, accel=4.0, pe_axis=0),
-        make_vd_kt_mask(H, W, T, accel=4.0, seed=0, pe_axis=0),
-    ):
-        mask_ky_t = mask[:, 0, :]
-        ky = mask_ky_t.all(axis=-1)
-        if int(ky.sum()) < 4:
-            ky = mask_ky_t.any(axis=-1)
-        cy = H // 2
-        assert bool(ky[cy])
-        up = 0
-        i = cy - 1
-        while i >= 0 and bool(ky[i]):
-            up += 1
-            i -= 1
-        down = 0
-        i = cy + 1
-        while i < H and bool(ky[i]):
-            down += 1
-            i += 1
-        expected = min(max(2 * min(up, down) + 1, 4), H)
-        assert measure_contiguous_acs_lines(mask_ky_t) == expected
-        assert measure_contiguous_acs_lines(mask_ky_t) >= 4
+@pytest.mark.parametrize("ky,width", [(4, 0), (4, 4), (15, 6), (16, 5), (18, 8), (19, 1)])
+def test_measured_acs_matches_official_centered_interval(ky, width):
+    mask = np.zeros((ky, 4), dtype=bool)
+    start = (ky - width + 1) // 2
+    mask[start:start + width] = True
+    assert measure_contiguous_acs_lines(mask) == width
 
 
-def test_measure_contiguous_acs_lines_fallback_all_to_any():
-    Ky, T = 20, 4
-    mask = np.zeros((Ky, T), dtype=bool)
-    # Only two common frames-lines (all < 4), but 6 contiguous lines in any frame
-    mask[9:11, :] = True
-    mask[8:14, 0] = True
-    # Fallback any-frame rows 8..13 around cy=10: up=2, down=3 -> 2*2+1 = 5
-    assert measure_contiguous_acs_lines(mask) == 5
+def test_acs_does_not_union_frames_or_ignore_incomplete_readout():
+    mask = np.zeros((20, 4, 7), dtype=bool)
+    mask[9:11] = True
+    mask[8:14, :, 0] = True
+    assert measure_contiguous_acs_lines(mask[:, 0, :]) == 2
+    mask[10, 2, 0] = False
+    assert window_acs_widths(mask, False) == [0, 0, 0, 2, 2, 2, 2]
+    assert window_acs_widths(mask, True) == [0, 0, 0, 2, 2, 0, 0]
+    with pytest.raises(ValueError, match="No common central ACS"):
+        reconstruct_2dt_promptmr_plus(None, np.zeros((1, *mask.shape)), mask, device="cpu")
+
+
+def test_acs_even_vista_and_vd():
+    for make_mask in (make_vista_kt_mask, make_vd_kt_mask):
+        mask, _ = make_mask(180, 32, 10, accel=8., pe_axis=0)
+        assert measure_contiguous_acs_lines(mask[:, 0, :]) == 8
 
 
 class _MockPromptMR(nn.Module):
@@ -136,6 +126,7 @@ def test_reconstruct_2dt_promptmr_plus_axis_and_periodic_wrap():
             for kx in range(Kx):
                 mask[ky, kx, t] = ((ky + 3 * kx + 5 * t) % 2) == 0
 
+    mask[1:5, :, :] = True
     mock = _MockPromptMR(C=C, T=T, mask_ky_kx_t=mask)
     res = reconstruct_2dt_promptmr_plus(mock, k_under, mask, device="cpu", compute_sens_per_coil=True)
 
@@ -193,6 +184,7 @@ def test_reconstruct_2dt_promptmr_plus_nonperiodic_clamping():
             for kx in range(Kx):
                 mask[ky, kx, t] = ((ky + 3 * kx + 5 * t) % 2) == 0
 
+    mask[1:5, :, :] = True
     mock = _RecordingPromptMR(C=C, T=T)
     res = reconstruct_2dt_promptmr_plus(
         mock, k_under, mask, device="cpu", compute_sens_per_coil=True, periodic=False

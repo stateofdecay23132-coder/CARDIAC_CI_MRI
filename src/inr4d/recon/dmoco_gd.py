@@ -20,6 +20,7 @@ import torch.nn.functional as F
 from scipy.interpolate import CubicSpline
 
 from inr4d.recon.multicoil import MultiCoilKTOperator, fft2c_torch
+from inr4d.recon.dynamics import contrasts, denoise_template, dynamic_logdet, spectral_scale
 from inr4d.recon.stein_gd import llr_gd_denoise_and_div_torch
 from inr4d.recon.vamp import kt_linear_multicoil_recon
 
@@ -39,12 +40,15 @@ DMOCO_FROZEN_CFG = dict(
     lipschitz_iters=10,
     step_safety=0.90,
     pseudo_rep_n=6,
+    div_weight=0.01,
+    min_cell_det=1e-4,
+    max_motion_halvings=10,
 )
 
 
-def _identity_grid(H: int, W: int, device: torch.device) -> torch.Tensor:
-    yy = torch.linspace(-1.0, 1.0, H, device=device, dtype=torch.float32)
-    xx = torch.linspace(-1.0, 1.0, W, device=device, dtype=torch.float32)
+def _identity_grid(H: int, W: int, device: torch.device, dtype=torch.float32) -> torch.Tensor:
+    yy = torch.linspace(-1.0, 1.0, H, device=device, dtype=dtype)
+    xx = torch.linspace(-1.0, 1.0, W, device=device, dtype=dtype)
     gy, gx = torch.meshgrid(yy, xx, indexing="ij")
     return torch.stack([gx, gy], dim=-1)
 
@@ -59,7 +63,7 @@ def scaling_and_squaring(v: torch.Tensor, n_steps: int = 5) -> torch.Tensor:
     if v.ndim != 4 or v.shape[1] != 2:
         raise ValueError(f"Expected velocity shape [T,2,H,W], got {tuple(v.shape)}")
     T, _, H, W = v.shape
-    base = _identity_grid(H, W, v.device).to(dtype=v.dtype).unsqueeze(0)
+    base = _identity_grid(H, W, v.device, v.dtype).unsqueeze(0)
     disp = v / float(2 ** int(n_steps))
     for _ in range(int(n_steps)):
         grid = base + disp.permute(0, 2, 3, 1)
@@ -117,7 +121,7 @@ def warp_complex_fwd(
     z_t = z_hwt.permute(2, 0, 1).to(dtype=cdtype)  # [T,H,W]
     z_ri = torch.stack([z_t.real, z_t.imag], dim=1).to(dtype=rdtype)  # [T,2,H,W]
     disp_r = disp.to(device=z_hwt.device, dtype=rdtype)
-    base = _identity_grid(H, W, z_hwt.device).to(dtype=rdtype)
+    base = _identity_grid(H, W, z_hwt.device, rdtype)
     grid = base.unsqueeze(0) + disp_r.permute(0, 2, 3, 1)
     out = F.grid_sample(
         z_ri, grid, mode=mode, padding_mode="border", align_corners=True
@@ -137,7 +141,7 @@ def warp_complex_adjoint(
     g_t = g_hwt.permute(2, 0, 1).to(dtype=cdtype)
     g_ri = torch.stack([g_t.real, g_t.imag], dim=1).to(dtype=rdtype)
     disp_r = disp.to(device=g_hwt.device, dtype=rdtype)
-    base = _identity_grid(H, W, g_hwt.device).to(dtype=rdtype)
+    base = _identity_grid(H, W, g_hwt.device, rdtype)
     grid = base.unsqueeze(0) + disp_r.permute(0, 2, 3, 1)
     with torch.enable_grad():
         dummy = torch.zeros_like(g_ri, dtype=rdtype, device=g_hwt.device, requires_grad=True)
@@ -162,7 +166,7 @@ def _warp_real_fwd(
     H, W, T = x_hwt.shape
     x_t = x_hwt.permute(2, 0, 1).unsqueeze(1).to(dtype=rdtype)  # [T,1,H,W]
     disp_r = disp.to(device=x_hwt.device, dtype=rdtype)
-    base = _identity_grid(H, W, x_hwt.device).to(dtype=rdtype)
+    base = _identity_grid(H, W, x_hwt.device, rdtype)
     grid = base.unsqueeze(0) + disp_r.permute(0, 2, 3, 1)
     out = F.grid_sample(
         x_t, grid, mode=mode, padding_mode="border", align_corners=True
@@ -280,46 +284,103 @@ def _d_axis(a: torch.Tensor, axis: int) -> torch.Tensor:
     return d
 
 
+def _cell_det_bounds(disp: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """Exact extrema of the Jacobian determinant of each bilinear coordinate cell."""
+    h, w = disp.shape[-2:]
+    if min(h, w) < 2:
+        raise ValueError("Flow geometry needs at least two pixels per axis")
+    u = disp[:, 0] * ((w - 1) / 2)
+    v = disp[:, 1] * ((h - 1) / 2)
+    xx, yx = 1 + u.diff(dim=-1), v.diff(dim=-1)
+    xy, yy = u.diff(dim=-2), 1 + v.diff(dim=-2)
+    # det is affine inside a bilinear cell, so testing all four corners suffices.
+    corners = torch.stack([
+        xx[:, rows, :] * yy[:, :, cols] - yx[:, rows, :] * xy[:, :, cols]
+        for rows in (slice(None, -1), slice(1, None))
+        for cols in (slice(None, -1), slice(1, None))
+    ])
+    return corners.amin(0), corners.amax(0)
+
+
+def _valid_flow_pair(fwd: torch.Tensor, inv: torch.Tensor) -> torch.Tensor:
+    """Per-frame local orientation test, including the inverse used for synthesis."""
+    low, high = _cell_det_bounds(torch.cat((fwd, inv)))
+    ok = (low > DMOCO_FROZEN_CFG["min_cell_det"]) & torch.isfinite(high)
+    return ok.flatten(1).all(1).reshape(2, -1).all(0)
+
+
+def _flow_pair(v: torch.Tensor, steps: int) -> tuple[torch.Tensor, torch.Tensor]:
+    return scaling_and_squaring(torch.cat((v, -v)), n_steps=steps).chunk(2)
+
+
+@torch.no_grad()
+def _guard_motion(u, c, t_ref, h, w, v_max, steps, previous, diagnostics):
+    """Backtrack the proposed parameter update, preserving the anchor and basis."""
+    old_u, old_c = previous
+    for n in range(DMOCO_FROZEN_CFG["max_motion_halvings"] + 1):
+        v = build_anchored_velocity(u, c, t_ref, h, w, v_max)
+        if _valid_flow_pair(*_flow_pair(v, steps)).all():
+            if diagnostics is not None:
+                diagnostics["motion_halvings"] = diagnostics.get("motion_halvings", 0) + n
+            return True
+        u.lerp_(old_u, 0.5)
+        c.lerp_(old_c, 0.5)
+    # The previous parameters are verified before each step. Initial fallback is Id.
+    u.copy_(old_u)
+    c.copy_(old_c)
+    if diagnostics is not None:
+        diagnostics["rejected_updates"] = diagnostics.get("rejected_updates", 0) + 1
+    return False
+
+
+@torch.no_grad()
+def _query_inverse(v, steps, diagnostics):
+    """Limit only inadmissible interpolated velocities, independently per phase."""
+    scale = torch.ones_like(v[:, :1, :1, :1])
+    for _ in range(DMOCO_FROZEN_CFG["max_motion_halvings"] + 1):
+        fwd, inv = _flow_pair(v * scale, steps)
+        valid = _valid_flow_pair(fwd, inv)
+        if valid.all():
+            if diagnostics is not None:
+                diagnostics.update(compute_jacobian_and_inv_consistency(fwd, inv))
+                diagnostics["velocity_scales"] = scale.flatten().cpu().tolist()
+            return inv
+        scale[~valid] *= 0.5
+    raise RuntimeError("Could not obtain orientation-preserving interpolated flow")
+
+
 def compute_jacobian_and_inv_consistency(
     disp_fwd: torch.Tensor, disp_inv: torch.Tensor
 ) -> dict:
-    """Discrete Jacobian determinant stats and inverse-consistency error in pixels."""
-    if disp_fwd.shape != disp_inv.shape or disp_fwd.ndim != 4:
-        raise ValueError(
-            f"disp_fwd/disp_inv must match [T,2,H,W], got {tuple(disp_fwd.shape)} vs {tuple(disp_inv.shape)}"
-        )
-    rdtype = torch.float64 if disp_fwd.dtype == torch.float64 else torch.float32
-    df = disp_fwd.detach().to(dtype=rdtype)
-    di = disp_inv.detach().to(dtype=rdtype)
-    T, _, H, W = df.shape
-    ux = df[:, 0] * (0.5 * (W - 1)) if W > 1 else torch.zeros_like(df[:, 0])
-    uy = df[:, 1] * (0.5 * (H - 1)) if H > 1 else torch.zeros_like(df[:, 1])
-    jxx = 1.0 + _d_axis(ux, -1)
-    jxy = _d_axis(ux, -2)
-    jyx = _d_axis(uy, -1)
-    jyy = 1.0 + _d_axis(uy, -2)
-    det = (jxx * jyy - jxy * jyx).cpu().numpy().astype(np.float64)
-
-    base = _identity_grid(H, W, di.device).to(dtype=rdtype).unsqueeze(0)
-    grid = base + di.permute(0, 2, 3, 1)
-    sampled = F.grid_sample(
-        df, grid, mode="bilinear", padding_mode="border", align_corners=True
+    """Cellwise Jacobians of both maps and both composition errors in pixels."""
+    if disp_fwd.shape != disp_inv.shape or disp_fwd.ndim != 4 or disp_fwd.shape[1] != 2:
+        raise ValueError("Displacements must match [T,2,H,W]")
+    df, di = disp_fwd.detach(), disp_inv.detach()
+    _, _, h, w = df.shape
+    lo, hi = _cell_det_bounds(torch.cat((df, di)))
+    if not (torch.isfinite(lo).all() and torch.isfinite(hi).all()):
+        raise ValueError("Nonfinite flow determinant")
+    lf, li = lo.chunk(2)
+    worst = torch.minimum(lf, li)
+    det = worst.cpu().numpy().astype(np.float64)
+    base = _identity_grid(h, w, di.device, di.dtype).unsqueeze(0)
+    first = torch.cat((di, df))
+    grid = base + first.permute(0, 2, 3, 1)
+    resid = first + F.grid_sample(
+        torch.cat((df, di)), grid, mode="bilinear", padding_mode="border", align_corners=True
     )
-    resid = di + sampled
-    rx_px = resid[:, 0] * (0.5 * (W - 1)) if W > 1 else torch.zeros_like(resid[:, 0])
-    ry_px = resid[:, 1] * (0.5 * (H - 1)) if H > 1 else torch.zeros_like(resid[:, 1])
-    err_px = torch.sqrt(rx_px * rx_px + ry_px * ry_px).cpu().numpy().astype(np.float64)
+    err = torch.hypot(resid[:, 0] * ((w - 1) / 2), resid[:, 1] * ((h - 1) / 2))
     return {
-        "min_det_j": float(np.min(det)),
-        "max_det_j": float(np.max(det)),
-        "p01": float(np.percentile(det, 1.0)),
-        "p05": float(np.percentile(det, 5.0)),
-        "p50": float(np.percentile(det, 50.0)),
-        "p95": float(np.percentile(det, 95.0)),
-        "p99": float(np.percentile(det, 99.0)),
+        "min_det_j": float(det.min()),
+        "min_det_j_fwd": float(lf.min()),
+        "min_det_j_inv": float(li.min()),
+        "max_det_j": float(hi.max()),
+        **{f"p{p:02d}": float(np.percentile(det, p)) for p in (1, 5, 50, 95, 99)},
         "fold_pct": float(100.0 * np.mean(det <= 0.0)),
-        "inv_cons_mean_px": float(np.mean(err_px)),
-        "inv_cons_max_px": float(np.max(err_px)),
+        "fold_pct_fwd": float(100.0 * (lf <= 0).float().mean()),
+        "fold_pct_inv": float(100.0 * (li <= 0).float().mean()),
+        "inv_cons_mean_px": float(err.mean()),
+        "inv_cons_max_px": float(err.max()),
     }
 
 
@@ -327,9 +388,9 @@ def _rank_metrics(P: np.ndarray) -> tuple[float, float]:
     s = np.linalg.svd(P, compute_uv=False)
     s2 = s * s
     tot = float(np.sum(s2))
-    if tot <= 1e-30:
+    if tot <= 0:
         return 0.0, 0.0
-    stable = float(tot / max(float(s2[0]), 1e-30))
+    stable = float(tot / float(s2[0]))
     p = s2 / tot
     nz = p > 1e-30
     eff = float(np.exp(-np.sum(p[nz] * np.log(p[nz]))))
@@ -343,9 +404,8 @@ def compute_pre_shrinkage_ranks(
 ) -> dict:
     """Patch Casorati pre-shrinkage stable/effective ranks (raw and mean-centered)."""
     if torch.is_tensor(x_hwt):
-        arr = x_hwt.detach().cpu().numpy().astype(np.complex64)
-    else:
-        arr = np.asarray(x_hwt, dtype=np.complex64)
+        x_hwt = x_hwt.detach().cpu().numpy()
+    arr = np.asarray(x_hwt, dtype=np.complex128)
     if arr.ndim != 3:
         raise ValueError(f"Expected x_hwt [H,W,T], got {arr.shape}")
     r0, r1, c0, c1, _, _ = roi_box
@@ -360,10 +420,11 @@ def compute_pre_shrinkage_ranks(
     for rr in range(0, Hr - Psz + 1, Psz):
         for cc in range(0, Wr - Psz + 1, Psz):
             patch = roi[rr : rr + Psz, cc : cc + Psz, :].reshape(Psz * Psz, T)
-            P = patch.astype(np.complex64)
-            P_dyn = (P - P.mean(axis=-1, keepdims=True)).astype(np.complex64)
-            sr, er = _rank_metrics(P.astype(np.complex128))
-            dsr, der = _rank_metrics(P_dyn.astype(np.complex128))
+            centered = patch - patch.mean(axis=-1, keepdims=True)
+            sr, er = _rank_metrics(patch)
+            tol = T * np.finfo(np.float64).eps * np.linalg.norm(patch)
+            dsr, der = ((0., 0.) if np.linalg.norm(centered) <= tol
+                        else _rank_metrics(centered))
             vals["stable_rank"].append(sr)
             vals["eff_rank"].append(er)
             vals["dyn_stable_rank"].append(dsr)
@@ -373,20 +434,28 @@ def compute_pre_shrinkage_ranks(
     return {k: float(np.mean(v)) for k, v in vals.items()}
 
 
+def _velocity_divergence(v: torch.Tensor) -> torch.Tensor:
+    h, w = v.shape[-2:]
+    return (_d_axis(v[:, 0], -1) * ((w - 1) / 2)
+            + _d_axis(v[:, 1], -2) * ((h - 1) / 2))
+
+
 def _motion_regularizers(
-    u_basis: torch.Tensor, c_temp: torch.Tensor, v_full: torch.Tensor
+    u_basis: torch.Tensor, c_temp: torch.Tensor, v_full: torch.Tensor, periodic: bool = True
 ) -> torch.Tensor:
     du_r = u_basis[:, :, :, 1:] - u_basis[:, :, :, :-1]
     du_c = u_basis[:, :, 1:, :] - u_basis[:, :, :-1, :]
     smooth = du_r.pow(2).mean() + du_c.pow(2).mean()
-    div = _d_axis(v_full[:, 0], -1) + _d_axis(v_full[:, 1], -2)
+    div = _velocity_divergence(v_full)
     soft_div = div.pow(2).mean()
     c_next = torch.roll(c_temp, shifts=-1, dims=0)
     c_prev = torch.roll(c_temp, shifts=1, dims=0)
     d2 = c_next - 2.0 * c_temp + c_prev
-    temporal_d2 = d2.pow(2).mean()
+    if not periodic:
+        d2 = d2[1:-1]
+    temporal_d2 = d2.pow(2).mean() if d2.numel() else 0.0
     l1 = u_basis.abs().mean() + c_temp.abs().mean()
-    return 0.01 * smooth + 0.01 * soft_div + 0.01 * temporal_d2 + 1e-4 * l1
+    return 0.01 * smooth + DMOCO_FROZEN_CFG["div_weight"] * soft_div + 0.01 * temporal_d2 + 1e-4 * l1
 
 
 def fit_initial_velocity(
@@ -398,6 +467,11 @@ def fit_initial_velocity(
     lr: float = 0.015,
     v_max: float = 0.12,
     ss_steps: int = 5,
+    diagnostics: dict | None = None,
+    spectral_weight: float = 0.0,
+    patch_size: int = 12,
+    noise_var: float = 1.0,
+    periodic: bool = True,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Fit low-rank anchored diffeomorphic velocity to normalized |x_init| magnitude."""
     if not torch.is_tensor(x_init):
@@ -420,9 +494,15 @@ def fit_initial_velocity(
     u_basis = u0.to(device=dev, dtype=torch.float32).requires_grad_(True)
     c_temp = c0.to(device=dev, dtype=torch.float32).requires_grad_(True)
     opt = torch.optim.Adam([u_basis, c_temp], lr=float(lr))
+    _guard_motion(u_basis, c_temp, t_ref, H, W, v_max, ss_steps,
+                  (torch.zeros_like(u_basis), c_temp.detach().clone()), diagnostics)
     n_it = int(n_iters)
     if n_it <= 0:
         return u_basis.detach(), c_temp.detach()
+    if spectral_weight:
+        base = x_init.detach()
+        base = base * torch.exp(-1j * torch.angle(base.mean(-1, keepdim=True)))
+        tau2 = spectral_scale(base, patch_size, noise_var)
     ref_b = ref.unsqueeze(-1)
     for _ in range(n_it):
         opt.zero_grad()
@@ -432,9 +512,15 @@ def fit_initial_velocity(
         disp = scaling_and_squaring(v_full, n_steps=int(ss_steps))
         warped = _warp_real_fwd(mag_n, disp, mode="bilinear")
         loss_data = ((warped - ref_b) ** 2).mean() / ref_b.pow(2).mean().clamp(min=1e-8)
-        loss = loss_data + _motion_regularizers(u_basis, c_temp, v_full)
+        loss = loss_data + _motion_regularizers(u_basis, c_temp, v_full, periodic)
+        if spectral_weight:
+            aligned = warp_complex_fwd(base, disp, mode="bicubic")
+            loss = loss + spectral_weight * dynamic_logdet(aligned, patch_size, tau2)
         loss.backward()
+        previous = (u_basis.detach().clone(), c_temp.detach().clone())
         opt.step()
+        if not _guard_motion(u_basis, c_temp, t_ref, H, W, v_max, ss_steps, previous, diagnostics):
+            break  # last feasible iterate, no progress along this Adam direction
     return u_basis.detach(), c_temp.detach()
 
 
@@ -451,6 +537,7 @@ def _refine_motion_kspace(
     ss_steps: int,
     lr: float,
     n_steps: int = 12,
+    diagnostics: dict | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     H, W, _ = op.mask.shape
     dev = op.smaps.device
@@ -470,20 +557,38 @@ def _refine_motion_kspace(
         loss_dc = (res.real.pow(2) + res.imag.pow(2)).sum() / denom
         loss = loss_dc + _motion_regularizers(u_p, c_p, v)
         loss.backward()
+        previous = (u_p.detach().clone(), c_p.detach().clone())
         opt.step()
+        if not _guard_motion(u_p, c_p, t_ref, H, W, v_max, ss_steps, previous, diagnostics):
+            break  # last feasible iterate, no progress along this Adam direction
     return u_p.detach(), c_p.detach()
 
 
+def _cubic_energy(x: torch.Tensor, n: int) -> torch.Tensor:
+    """Squared row norm of PyTorch cubic convolution (a=-0.75) with border padding."""
+    base = torch.floor(x)
+    f = x - base
+    a = -0.75
+    weights = (a * f * (1 - f).square(),
+               1 + (a + 2) * f.pow(3) - (a + 3) * f.square(),
+               1 + (a + 2) * (1 - f).pow(3) - (a + 3) * (1 - f).square(),
+               a * (1 - f) * f.square())
+    # Clamped taps at the same pixel add before squaring.
+    indices = [(base + j).clamp(0, n - 1) for j in (-1, 0, 1, 2)]
+    energy = sum(w.square() for w in weights)
+    for i in range(4):
+        for j in range(i):
+            energy += 2 * weights[i] * weights[j] * (indices[i] == indices[j])
+    return energy
+
+
 def _scalar_warp_attenuation(disp_inv: torch.Tensor, H: int, W: int) -> float:
-    rdtype = disp_inv.dtype
-    base = _identity_grid(H, W, disp_inv.device).to(dtype=rdtype).unsqueeze(0)
-    grid = base + disp_inv.permute(0, 2, 3, 1)
-    x_px = (grid[..., 0] + 1.0) * 0.5 * max(W - 1, 1)
-    y_px = (grid[..., 1] + 1.0) * 0.5 * max(H - 1, 1)
-    fx = x_px - torch.floor(x_px)
-    fy = y_px - torch.floor(y_px)
-    att = torch.mean(((1.0 - fx) ** 2 + fx ** 2) * ((1.0 - fy) ** 2 + fy ** 2))
-    return float(att.item())
+    """Mean white-noise energy tr(W* W)/N for the warp alone."""
+    base = _identity_grid(H, W, disp_inv.device, disp_inv.dtype)
+    grid = base.unsqueeze(0) + disp_inv.permute(0, 2, 3, 1)
+    ex = _cubic_energy((grid[..., 0] + 1) * ((W - 1) / 2), W)
+    ey = _cubic_energy((grid[..., 1] + 1) * ((H - 1) / 2), H)
+    return float((ex * ey).mean())
 
 
 def _calibrate_noise(
@@ -504,7 +609,7 @@ def _calibrate_noise(
         return float(v_eff), g_map_eul
     if noise_mode == "scalar":
         att = _scalar_warp_attenuation(disp_inv, H, W)
-        return float(v_eff * max(att, 0.4)), g_map_eul
+        return float(v_eff * att), g_map_eul
     if noise_mode == "pseudo_replica":
         rep_std = estimate_pseudo_replica_noise_map(
             op,
@@ -545,17 +650,41 @@ def dmoco_fwd_gd_recon(
     seed: int = 0,
     val_mask: np.ndarray | None = None,
     k_val_gt: np.ndarray | None = None,
+    centered: bool = False,
+    spectral_weight: float = 0.0,
+    fallback_on_rejection: bool = False,
+    step_schedule: list[float] | None = None,
+    periodic: bool = True,
 ) -> dict:
     """Frozen Forward-Model Diffeomorphic Motion-Compensated LLR-GD reconstruction."""
     if mode not in ("frozen", "euler_zero_motion", "joint"):
         raise ValueError(f"Unsupported mode: {mode}")
     if noise_mode not in ("no_corr", "scalar", "pseudo_replica"):
         raise ValueError(f"Unsupported noise_mode: {noise_mode}")
+    if not math.isfinite(spectral_weight) or spectral_weight < 0:
+        raise ValueError("Invalid spectral weight")
+    if (spectral_weight or fallback_on_rejection) and mode != "frozen":
+        raise ValueError("Spectral registration and fallback require frozen mode")
+    if (centered or not periodic) and mode == "joint":
+        raise ValueError("Phase 3F does not support joint refinement")
+    if step_schedule is not None:
+        if mode != "euler_zero_motion" or noise_mode != "no_corr":
+            raise ValueError("Replay steps only for the Euler control with fixed noise")
+        if len(step_schedule) != moco_iters or not all(math.isfinite(s) and s > 0 for s in step_schedule):
+            raise ValueError("Expected one positive, finite step per iteration")
     if (val_mask is None) != (k_val_gt is None):
         raise ValueError("val_mask and k_val_gt must be provided together")
 
+    if val_mask is not None:
+        if val_mask.shape != mask.shape or k_val_gt.shape != k_under.shape:
+            raise ValueError("Validation mask or data shape mismatch")
+        if not np.any(val_mask) or np.any(np.logical_and(mask, val_mask)):
+            raise ValueError("Validation samples must be nonempty and disjoint from training")
+
     t0 = time.time()
     dev = torch.device(device)
+    # Protect the warm start even when the caller supplies full k-space.
+    k_under = np.where(mask[None], k_under, 0)
     y_t = torch.as_tensor(k_under, dtype=torch.complex64, device=dev)
     m_t = torch.as_tensor(mask, dtype=torch.bool, device=dev)
     s_t = torch.as_tensor(smaps, dtype=torch.complex64, device=dev)
@@ -572,7 +701,7 @@ def dmoco_fwd_gd_recon(
     # Stage 1: k-t linear warm-start + Eulerian FISTA
     rng = np.random.default_rng(int(seed))
     x = torch.as_tensor(
-        kt_linear_multicoil_recon(k_under, mask, smaps, device=dev),
+        kt_linear_multicoil_recon(k_under, mask, smaps, device=dev, periodic=periodic),
         dtype=torch.complex64,
         device=dev,
     )
@@ -602,6 +731,8 @@ def dmoco_fwd_gd_recon(
     demod = torch.exp(-1j * phi0).unsqueeze(-1)
     remod = torch.exp(1j * phi0).unsqueeze(-1)
 
+    motion_log = {"motion_halvings": 0, "rejected_updates": 0}
+    fallback_used = False
     # Stage 2: Motion estimation
     hc, wc = _coarse_hw(H, W, grid_ds)
     if mode == "euler_zero_motion":
@@ -620,7 +751,14 @@ def dmoco_fwd_gd_recon(
             lr=float(vel_lr),
             v_max=float(v_max),
             ss_steps=int(ss_steps),
+            diagnostics=motion_log,
+            spectral_weight=spectral_weight, patch_size=patch_size,
+            noise_var=v_eff, periodic=periodic,
         )
+        if fallback_on_rejection and motion_log["rejected_updates"]:
+            fallback_used = True
+            centered = False
+            u_basis, c_temp = torch.zeros_like(u_basis), torch.zeros_like(c_temp)
         u_basis = u_basis.to(device=dev, dtype=torch.float32)
         c_temp = c_temp.to(device=dev, dtype=torch.float32)
         v_full = build_anchored_velocity(
@@ -629,7 +767,7 @@ def dmoco_fwd_gd_recon(
         disp_fwd = scaling_and_squaring(v_full, n_steps=int(ss_steps))
         disp_inv = scaling_and_squaring(-v_full, n_steps=int(ss_steps))
 
-    # Pre-shrinkage T5 ranks (before LLR shrinkage)
+    # T5 ranks after warm start, before the Lagrangian iterations
     ranks_t5 = None
     if roi_box is not None:
         x_demod_init = (x_init * demod).detach()
@@ -647,6 +785,20 @@ def dmoco_fwd_gd_recon(
                 ctrl_vol, roi_box, patch_size=int(patch_size)
             ),
         }
+
+        if T > 1:
+            # Independent of cycle spinning and of held-out measurements.
+            control_rng = np.random.default_rng(seed + 1701)
+            shuffled = []
+            for _ in range(3):
+                perm = control_rng.permutation(T)
+                while (perm == np.arange(T)).any():
+                    perm = control_rng.permutation(T)
+                vol = warp_complex_fwd(x_demod_init, disp_fwd[perm.tolist()])
+                shuffled.append(compute_pre_shrinkage_ranks(vol, roi_box, patch_size))
+            ranks_t5["ctrl_shuffled_mean"] = {
+                k: float(np.mean([r[k] for r in shuffled])) for k in shuffled[0]
+            }
 
     # Lipschitz constant & step size
     L_v, L_v_rel_diff = power_iter_lipschitz(
@@ -681,7 +833,12 @@ def dmoco_fwd_gd_recon(
     Zy = Z.clone()
     t_f = 1.0
     y_masked = torch.where(m_t.unsqueeze(0), y_t, torch.zeros_like(y_t))
+    backtracks = 0
+    q = contrasts(Z) if centered else None
+    step_history = []
     for it in range(1, int(moco_iters) + 1):
+        if step_schedule is not None:
+            step_lag = float(step_schedule[it - 1])
         if mode == "joint" and it in (8, 16):
             u_basis, c_temp = _refine_motion_kspace(
                 op,
@@ -696,6 +853,7 @@ def dmoco_fwd_gd_recon(
                 ss_steps=int(ss_steps),
                 lr=float(vel_lr),
                 n_steps=12,
+                diagnostics=motion_log,
             )
             with torch.no_grad():
                 v_full = build_anchored_velocity(
@@ -731,18 +889,36 @@ def dmoco_fwd_gd_recon(
         with torch.no_grad():
             res = _lag_forward(op, Zy, disp_inv, remod) - y_masked
             grad = _lag_adjoint(op, res, disp_inv, demod)
-            u = Zy - float(step_lag) * grad
             sh = (int(rng.integers(0, patch_size)), int(rng.integers(0, patch_size)))
-            Z_next, _, _ = llr_gd_denoise_and_div_torch(
-                u,
-                noise_var=float(v_lag),
-                patch_size=int(patch_size),
-                shift=sh,
-                g_map=g_lag,
-                use_fp64=False,
-                compute_div=False,
-            )
+            # For f(z)=||Bz-y||²/2 majorization at the actual proposal is
+            # equivalent to eta ||B delta||² <= ||delta||². Keep the same shift.
+            for retry in range(21):
+                Z_next = denoise_template(
+                    Zy - step_lag * grad, q,
+                    noise_var=float(v_lag),
+                    patch_size=int(patch_size),
+                    shift=sh,
+                    g_map=g_lag,
+                    use_fp64=False,
+                    compute_div=False,
+                )
+                delta = Z_next - Zy
+                mapped = _lag_forward(op, delta, disp_inv, remod)
+                lhs = step_lag * torch.linalg.vector_norm(mapped).square()
+                rhs = torch.linalg.vector_norm(delta).square()
+                del mapped
+                if not torch.isfinite(lhs + rhs):
+                    raise FloatingPointError("Nonfinite DMoCo data step")
+                if lhs <= rhs:
+                    break
+                step_lag *= 0.5
+                if noise_mode == "pseudo_replica":
+                    v_lag *= 0.25
+                backtracks += 1
+            else:
+                raise RuntimeError("DMoCo data step failed to majorize the quadratic")
             t_next = 0.5 * (1.0 + math.sqrt(1.0 + 4.0 * t_f * t_f))
+            step_history.append(float(step_lag))
             Zy = Z_next + ((t_f - 1.0) / t_next) * (Z_next - Z)
             Z = Z_next
             t_f = t_next
@@ -767,6 +943,9 @@ def dmoco_fwd_gd_recon(
             val_k_res = float(num_v / den_v)
 
     jac = compute_jacobian_and_inv_consistency(disp_fwd, disp_inv)
+    jac.update(motion_log)
+    if jac["min_det_j"] <= DMOCO_FROZEN_CFG["min_cell_det"]:
+        raise RuntimeError("Invalid flow in final DMoCo reconstruction")
     elapsed = time.time() - t0
 
     return {
@@ -783,6 +962,11 @@ def dmoco_fwd_gd_recon(
         "L_v": float(L_v),
         "L_v_rel_diff": float(L_v_rel_diff),
         "step_lag": float(step_lag),
+        "step_history": step_history,
+        "centered": centered,
+        "fallback_used": fallback_used,
+        "spectral_weight": spectral_weight,
+        "data_backtracks": backtracks,
         "v_lag": float(v_lag),
         "train_k_res": float(train_k_res),
         "val_k_res": val_k_res,
@@ -795,7 +979,7 @@ def dmoco_fwd_gd_recon(
 def _check_times(t: np.ndarray, name: str) -> None:
     if t.ndim != 1 or t.size < 2:
         raise ValueError(f"{name} must be 1D with at least 2 points")
-    if np.any(np.diff(t) <= 0.0):
+    if not np.isfinite(t).all() or np.any(np.diff(t) <= 0.0):
         raise ValueError(f"{name} must be strictly increasing")
 
 
@@ -838,13 +1022,15 @@ def synthesize_continuous_phases(
     T_total: float,
     periodic: bool = True,
     device: str | torch.device = "cpu",
+    diagnostics: dict | None = None,
 ) -> np.ndarray:
     """Synthesize continuous cardiac phases x(r, tau) from frozen DMoCo reconstruction."""
     dev = torch.device(device)
     t_meas = np.asarray(measured_times, dtype=np.float64)
     t_query = np.asarray(query_times, dtype=np.float64)
     _check_times(t_meas, "measured_times")
-    _check_times(t_query, "query_times")
+    if t_query.ndim != 1 or not t_query.size or not np.isfinite(t_query).all():
+        raise ValueError("query_times must be a nonempty finite vector")
 
     Z_np = np.asarray(dmoco_res["Z_lag"], dtype=np.complex64)
     H, W, Tm = Z_np.shape
@@ -868,7 +1054,7 @@ def synthesize_continuous_phases(
     c_ref = torch.as_tensor(c_ref_np, dtype=torch.float32, device=dev)
     u_t = torch.as_tensor(u_basis, dtype=torch.float32, device=dev)
     v_q = build_anchored_velocity_from_c(u_t, c_q, c_ref, H, W, v_max=v_max)
-    disp_inv_q = scaling_and_squaring(-v_q, n_steps=ss_steps)
+    disp_inv_q = _query_inverse(v_q, ss_steps, diagnostics)
 
     # CubicSpline on Z_lag.real and Z_lag.imag
     zr = _spline_eval_time(Z_np.real.astype(np.float64), t_meas, t_query, float(T_total), periodic)
@@ -894,13 +1080,15 @@ def posthoc_diffeo_flow_interpolate(
     vel_iters: int = 60,
     periodic: bool = True,
     device: str | torch.device = "cpu",
+    diagnostics: dict | None = None,
 ) -> np.ndarray:
     """Fair PostFlow baseline: fit diffeomorphic flow on frames and interpolate at query_times."""
     dev = torch.device(device)
     t_meas = np.asarray(measured_times, dtype=np.float64)
     t_query = np.asarray(query_times, dtype=np.float64)
     _check_times(t_meas, "measured_times")
-    _check_times(t_query, "query_times")
+    if t_query.ndim != 1 or not t_query.size or not np.isfinite(t_query).all():
+        raise ValueError("query_times must be a nonempty finite vector")
     arr = np.asarray(x_frames)
     if arr.ndim != 3:
         raise ValueError(f"Expected x_frames [H,W,T], got {arr.shape}")
@@ -942,7 +1130,7 @@ def posthoc_diffeo_flow_interpolate(
             W,
             v_max=v_max,
         )
-        disp_inv_q = scaling_and_squaring(-v_q, n_steps=ss_steps)
+        disp_inv_q = _query_inverse(v_q, ss_steps, diagnostics)
         Z_post_np = Z_post.detach().cpu().numpy()
         zr = _spline_eval_time(Z_post_np.real.astype(np.float64), t_meas, t_query, float(T_total), periodic)
         zi = _spline_eval_time(Z_post_np.imag.astype(np.float64), t_meas, t_query, float(T_total), periodic)
@@ -981,9 +1169,9 @@ def posthoc_diffeo_flow_interpolate(
         W,
         v_max=v_max,
     )
-    disp_inv_q = scaling_and_squaring(-v_q, n_steps=ss_steps)
+    disp_inv_q = _query_inverse(v_q, ss_steps, diagnostics)
     Z_post_np = Z_post.detach().cpu().numpy().astype(np.float64)
     Z_q_np = _spline_eval_time(Z_post_np, t_meas, t_query, float(T_total), periodic)
     Z_q = torch.as_tensor(Z_q_np, dtype=torch.float32, device=dev)
     out = _warp_real_fwd(Z_q, disp_inv_q, mode="bicubic")
-    return out.detach().cpu().numpy().astype(np.float32)
+    return out.clamp_min(0).detach().cpu().numpy().astype(np.float32)

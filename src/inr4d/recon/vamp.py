@@ -92,8 +92,9 @@ def kt_linear_multicoil_recon(
     mask: np.ndarray,
     smaps: np.ndarray,
     device: str | torch.device = "cpu",
+    periodic: bool = True,
 ) -> np.ndarray:
-    """Periodic temporal linear interpolation in multi-coil k-space + SENSE coil combine."""
+    """Temporal linear interpolation with periodic or clamped endpoints + SENSE combine."""
     C, H, W, T = k_under.shape
     k_est = np.asarray(k_under, dtype=np.complex64).copy()
     # Detect whether phase encoding is along H (axis 1) or W (axis 2)
@@ -109,9 +110,10 @@ def kt_linear_multicoil_recon(
             vals = k_est[:, :, col, :][..., obs]               # [C, H, len(obs)]
             vals_ext = np.concatenate([vals[..., -1:], vals, vals[..., :1]], axis=-1)
             miss = np.where(~mask_wt[col])[0]
-            hi = np.searchsorted(obs_ext, miss, side="left")
+            query = miss if periodic else np.clip(miss, obs[0], obs[-1])
+            hi = np.searchsorted(obs_ext, query, side="left")
             lo = hi - 1
-            alpha = (miss - obs_ext[lo]) / np.maximum(obs_ext[hi] - obs_ext[lo], 1.0)
+            alpha = (query - obs_ext[lo]) / np.maximum(obs_ext[hi] - obs_ext[lo], 1.0)
             interp = (1.0 - alpha[None, None, :]) * vals_ext[..., lo] + alpha[None, None, :] * vals_ext[..., hi]
             col_buf = k_est[:, :, col, :]
             col_buf[..., miss] = interp
@@ -125,9 +127,10 @@ def kt_linear_multicoil_recon(
             vals = k_est[:, row, :, :][..., obs]               # [C, W, len(obs)]
             vals_ext = np.concatenate([vals[..., -1:], vals, vals[..., :1]], axis=-1)
             miss = np.where(~mask_ht[row])[0]
-            hi = np.searchsorted(obs_ext, miss, side="left")
+            query = miss if periodic else np.clip(miss, obs[0], obs[-1])
+            hi = np.searchsorted(obs_ext, query, side="left")
             lo = hi - 1
-            alpha = (miss - obs_ext[lo]) / np.maximum(obs_ext[hi] - obs_ext[lo], 1.0)
+            alpha = (query - obs_ext[lo]) / np.maximum(obs_ext[hi] - obs_ext[lo], 1.0)
             interp = (1.0 - alpha[None, None, :]) * vals_ext[..., lo] + alpha[None, None, :] * vals_ext[..., hi]
             row_buf = k_est[:, row, :, :]
             row_buf[..., miss] = interp
