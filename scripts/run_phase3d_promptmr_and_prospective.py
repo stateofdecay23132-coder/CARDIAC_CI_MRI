@@ -14,14 +14,17 @@ from __future__ import annotations
 import argparse
 import csv
 import gc
+import hashlib
 import io
 import json
 import math
 import os
+import subprocess
 import sys
 import time
 import urllib.request
 import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
 from typing import Any
 
 import matplotlib
@@ -140,6 +143,30 @@ def _empty_cache_if_cuda(device: str | torch.device) -> None:
         torch.cuda.empty_cache()
 
 
+def _collect_provenance(
+    promptmr_cache: str, seed: int, dev: str | torch.device
+) -> dict:
+    git_sha = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=ROOT_DIR,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    ckpt_path = os.path.join(promptmr_cache, "promptmr-plus-cmr24.ckpt")
+    h = hashlib.sha256()
+    with open(ckpt_path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return {
+        "git_sha": git_sha,
+        "seed": int(seed),
+        "device": str(dev),
+        "promptmr_ckpt_sha256": h.hexdigest(),
+        "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+    }
+
+
 def _bootstrap_ci(vals: np.ndarray, n_boot: int = 1000, seed: int = 42) -> tuple[float, float]:
     rng = np.random.default_rng(seed)
     arr = np.asarray(vals, dtype=np.float64)
@@ -254,12 +281,18 @@ def _prospective_label_free_metrics(
     myo_mean = float(np.mean(myo_a))
     r_myo = _periodic_roughness(myo_a, myo_mean) if myo_mean > 0.1 else 1.0
     r_lv = _periodic_roughness(lv_a, lv_eda) if lv_eda > 0.1 else 1.0
+    empty_lv_frac = float(np.mean(lv_a <= 0.0))
+    lv_area_min_cm2 = float(lv_a.min())
+    lv_area_max_cm2 = float(lv_a.max())
     return {
         "fg_entropy": float(_foreground_entropy(probs, pred)),
         "r_myo": float(r_myo),
         "r_lv": float(r_lv),
         "lv_fac_auto_pct": float(lv_fac_auto),
         "myo_area_cm2": float(myo_mean),
+        "empty_lv_frac": float(empty_lv_frac),
+        "lv_area_min_cm2": float(lv_area_min_cm2),
+        "lv_area_max_cm2": float(lv_area_max_cm2),
     }
 
 
@@ -425,6 +458,8 @@ def _build_retro_summary(
                     vals[metric] = {
                         "mean": float(np.nanmean(arr)) if ok.any() else float("nan"),
                         "std": float(np.nanstd(arr, ddof=1)) if ok.sum() > 1 else 0.0,
+                        "median": float(np.nanmedian(arr)) if ok.any() else float("nan"),
+                        "p05": float(np.nanpercentile(arr, 5.0)) if ok.any() else float("nan"),
                     }
                 if mname == "promptmr_plus":
                     ps = np.array(
@@ -465,7 +500,26 @@ def _build_retro_summary(
                         vals[metric] = {
                             "mean": float(np.nanmean(arr)) if ok.any() else float("nan"),
                             "std": float(np.nanstd(arr, ddof=1)) if ok.sum() > 1 else 0.0,
+                            "median": float(np.nanmedian(arr)) if ok.any() else float("nan"),
+                            "p05": float(np.nanpercentile(arr, 5.0)) if ok.any() else float("nan"),
                         }
+                        if rkey == "R12x_vista" and metric == "mean_dice_edes":
+                            names_for_arr = (
+                                [r["file"] for r in recs] if mname == "promptmr_plus" else files
+                            )
+                            keep = np.array(
+                                [fn_i != "fs_0016_3T.h5" for fn_i in names_for_arr],
+                                dtype=bool,
+                            )
+                            if len(keep) != len(arr):
+                                raise ValueError(
+                                    f"leave_one_out length mismatch for {mname}: {len(keep)} vs {len(arr)}"
+                                )
+                            arr_ex = arr[keep]
+                            ok_ex = np.isfinite(arr_ex)
+                            vals[metric]["leave_one_out_no_fs0016"] = (
+                                float(np.nanmean(arr_ex)) if ok_ex.any() else float("nan")
+                            )
                     down_methods[mname] = vals
 
             pairwise = {}
@@ -617,8 +671,8 @@ def _write_phase3d_report(
             "- Scanner-acquired mask extracted directly from whitened k-space; only `r_eff >= 1.5` and `T >= 10` included.",
             "- Five reconstructors with frozen `nnU-Net 2D` label-free metrics (`dc_residual = NaN` for data-driven PromptMR+).",
             "",
-            "| Method | fg_entropy ↓ | R_MYO ↓ | R_LV ↓ | LV FAC Auto (%) | MYO area (cm²) | Tenengrad Heart | DC residual | Recon time (s) |",
-            "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+            "| Method | fg_entropy ↓ | R_MYO ↓ | R_LV ↓ | LV FAC Auto (%) | MYO area (cm²) | Empty LV frac ↓ | Tenengrad Heart | DC residual | Recon time (s) |",
+            "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
         ])
         for mname, mv in prospective_summary.get("aggregate", {}).items():
             def _m(k: str) -> float:
@@ -626,6 +680,7 @@ def _write_phase3d_report(
             md.append(
                 f"| `{mname}` | {_m('fg_entropy'):.3f} | {_m('r_myo'):.3f} | {_m('r_lv'):.3f} | "
                 f"{_m('lv_fac_auto_pct'):.1f} | {_m('myo_area_cm2'):.2f} | "
+                f"{_m('empty_lv_frac'):.3f} | "
                 f"{_m('tenengrad_heart'):.4f} | {_m('dc_residual'):.3f} | {_m('recon_seconds'):.2f} |"
             )
         md.append("")
@@ -769,6 +824,122 @@ def _generate_retro_figure(
     print(f"Saved figure -> {out_png}", flush=True)
 
 
+def _generate_failure_fs0016_figure(
+    out_dir: str,
+    ocmr_cache: str,
+    device: str | torch.device,
+    promptmr_model: torch.nn.Module,
+    nnunet_model: torch.nn.Module,
+    seed: int,
+    patch_size: int,
+) -> None:
+    dev = torch.device(device)
+    fn = "fs_0016_3T.h5"
+    fpath = ensure_ocmr_file(fn, ocmr_cache)
+    sl = load_ocmr_h5(fpath)
+    sp_yx = tuple(float(v) for v in sl.meta["spacing_yx_mm"])
+    C, H, W, T = sl.kspace.shape
+    mask, r_eff = make_vista_kt_mask(H, W, T, accel=12.0, pe_axis=0)
+    k_under, smaps, _, imgs_gt, roi_box, v_noise = prepare_case_whitened(
+        sl.kspace, sl.noise_samples, mask, device=str(dev)
+    )
+    gt_rss_f64 = np.sqrt(np.sum(np.abs(imgs_gt) ** 2, axis=0)).astype(np.float64)
+    gt_rss = gt_rss_f64.astype(np.float32)
+    gt_seg = predict_slice_2dt_nnunet(nnunet_model, gt_rss, spacing_yx_mm=sp_yx, device=dev)
+    gt_pred = gt_seg["pred"]
+    gt_probs = gt_seg["probs"]
+    gt_ref = _extract_gt_reference(gt_pred, gt_probs, sp_yx)
+    ed = int(gt_ref["ed_frame"])
+
+    methods: dict[str, tuple[np.ndarray, dict, np.ndarray]] = {}
+    res_pmr = reconstruct_2dt_promptmr_plus(
+        promptmr_model, k_under, mask, device=dev, compute_sens_per_coil=True
+    )
+    rss_pmr = np.asarray(res_pmr["rss_reconstructed"], dtype=np.float64)
+    met_pmr = _compute_metrics_rss_from_rss(rss_pmr, gt_rss_f64, roi_box)
+    seg_pmr = predict_slice_2dt_nnunet(nnunet_model, rss_pmr.astype(np.float32), spacing_yx_mm=sp_yx, device=dev)
+    methods["promptmr_plus"] = (rss_pmr, met_pmr, seg_pmr["pred"])
+
+    res_fista = llr_gd_fista_recon(
+        k_under, mask, smaps,
+        noise_var=v_noise, patch_size=patch_size, max_iter=30, use_g_map=False,
+        device=dev, seed=seed,
+    )
+    rss_fista = np.sqrt(
+        np.sum(np.abs(smaps[..., None] * res_fista["reconstructed"][None, ...]) ** 2, axis=0)
+    ).astype(np.float64)
+    met_fista = _compute_metrics_rss_from_rss(rss_fista, gt_rss_f64, roi_box)
+    seg_fista = predict_slice_2dt_nnunet(nnunet_model, rss_fista.astype(np.float32), spacing_yx_mm=sp_yx, device=dev)
+    methods["llr_gd_fista"] = (rss_fista, met_fista, seg_fista["pred"])
+
+    res_vamp = llr_gd_vamp_recon(
+        k_under, mask, smaps,
+        noise_var=v_noise, patch_size=patch_size, max_iter=16,
+        cg_iters=6, n_hutch_probes=2, use_g_map=True, device=dev, seed=seed,
+    )
+    rss_vamp = np.sqrt(
+        np.sum(np.abs(smaps[..., None] * res_vamp["reconstructed"][None, ...]) ** 2, axis=0)
+    ).astype(np.float64)
+    met_vamp = _compute_metrics_rss_from_rss(rss_vamp, gt_rss_f64, roi_box)
+    seg_vamp = predict_slice_2dt_nnunet(nnunet_model, rss_vamp.astype(np.float32), spacing_yx_mm=sp_yx, device=dev)
+    methods["llr_gd_vamp"] = (rss_vamp, met_vamp, seg_vamp["pred"])
+
+    r0, r1, c0, c1, cy, _ = roi_box
+    peak = max(float(np.percentile(gt_rss_f64, 99.5)), 1e-8)
+    gt_n = np.clip(gt_rss_f64 / peak, 0.0, 1.0)
+    pretty = {
+        "promptmr_plus": "PromptMR+ v2",
+        "llr_gd_fista": "LLR-GD-FISTA",
+        "llr_gd_vamp": "LLR-GD-VAMP",
+    }
+    order = ["promptmr_plus", "llr_gd_fista", "llr_gd_vamp"]
+    fig, axes = plt.subplots(3, 4, figsize=(11.2, 8.0), dpi=300)
+    axes[0, 0].imshow(gt_n[r0:r1, c0:c1, ed], cmap="gray", vmin=0, vmax=1)
+    for cls_id, color in [(1, "#00BFFF"), (2, "#00FF7F"), (3, "#FF4500")]:
+        m_crop = (gt_pred[r0:r1, c0:c1, ed] == cls_id).astype(float)
+        if m_crop.any():
+            axes[0, 0].contour(m_crop, levels=[0.5], colors=[color], linewidths=1.0)
+    axes[0, 0].set_title(f"Fully-Sampled GT (RSS)\n{fn} 3.0T R12x", fontsize=8, fontweight="bold")
+    axes[1, 0].axis("off")
+    axes[2, 0].imshow(gt_n[cy, c0:c1, :], cmap="gray", vmin=0, vmax=1, aspect="auto")
+    axes[2, 0].set_title("GT x-t Profile", fontsize=7.5)
+    for j, mname in enumerate(order, 1):
+        rss, met, pred_m = methods[mname]
+        rc_n = np.clip(rss / peak, 0.0, 1.0)
+        err = np.abs(rc_n[:, :, ed] - gt_n[:, :, ed]) * 5.0
+        axes[0, j].imshow(rc_n[r0:r1, c0:c1, ed], cmap="gray", vmin=0, vmax=1)
+        for cls_id, color in [(1, "#00BFFF"), (2, "#00FF7F"), (3, "#FF4500")]:
+            m_crop = (pred_m[r0:r1, c0:c1, ed] == cls_id).astype(float)
+            if m_crop.any():
+                axes[0, j].contour(m_crop, levels=[0.5], colors=[color], linewidths=1.0)
+        axes[0, j].set_title(
+            f"{pretty[mname]}\n{met['psnr_roi']:.2f} dB | SSIM {met['ssim_roi']:.3f}",
+            fontsize=8,
+            fontweight="bold" if mname == "llr_gd_vamp" else "normal",
+        )
+        axes[1, j].imshow(err[r0:r1, c0:c1], cmap="inferno", vmin=0, vmax=0.5)
+        axes[1, j].set_title(f"5x |Error| (HFEN {met['hfen_roi']:.3f})", fontsize=7.5)
+        axes[2, j].imshow(rc_n[cy, c0:c1, :], cmap="gray", vmin=0, vmax=1, aspect="auto")
+        axes[2, j].set_title(f"x-t SSIM {met['xt_ssim']:.3f}", fontsize=7.5)
+    for ax in axes.ravel():
+        ax.set_xticks([])
+        ax.set_yticks([])
+    fig.suptitle(
+        f"Phase 3D Failure Diagnostic: {fn} at R=12x VISTA (ED frame + nnU-Net contours, 5x |Error|, x-t)",
+        fontsize=10.5,
+        fontweight="bold",
+        y=0.995,
+    )
+    plt.tight_layout(rect=[0, 0, 1, 0.98])
+    out_png = os.path.join(out_dir, "fig_phase3d_failure_fs0016_R12x.png")
+    plt.savefig(out_png, dpi=300, bbox_inches="tight")
+    plt.close(fig)
+    print(f"Saved failure diagnostic figure -> {out_png}", flush=True)
+    del sl, k_under, smaps, imgs_gt, res_pmr, res_fista, res_vamp, gt_seg, seg_pmr, seg_fista, seg_vamp
+    gc.collect()
+    _empty_cache_if_cuda(dev)
+
+
 def run_retro_part(
     a: argparse.Namespace,
     dev: torch.device,
@@ -817,6 +988,8 @@ def run_retro_part(
         except Exception as exc:
             print(f"[Retro] Warning: could not resume checkpoint ({exc}); starting fresh.", flush=True)
 
+    provenance = _collect_provenance(a.promptmr_cache, a.seed, dev)
+
     def _save_retro():
         ordered = [completed_by_file[it["file"]] for it in all_items if it["file"] in completed_by_file]
         payload = {
@@ -824,6 +997,7 @@ def run_retro_part(
             "regimes": REGIMES,
             "methods": ["promptmr_plus"],
             "promptmr_model_version": "promptmr_v2",
+            "provenance": provenance,
             "n_completed": len(ordered),
             "n_total": len(all_items),
             "records": ordered,
@@ -835,6 +1009,8 @@ def run_retro_part(
         fn = item["file"]
         if fn in completed_by_file:
             continue
+        if dev.type == "cuda":
+            torch.cuda.reset_peak_memory_stats(dev)
         fpath = ensure_ocmr_file(fn, a.ocmr_cache)
         sl = load_ocmr_h5(fpath)
         sp_yx = tuple(float(v) for v in sl.meta["spacing_yx_mm"])
@@ -918,6 +1094,7 @@ def run_retro_part(
 
             rec["runs"][rkey] = {
                 "r_eff": float(r_eff),
+                "mask_sha256": hashlib.sha256(mask.tobytes()).hexdigest()[:16],
                 "methods": {"promptmr_plus": metrics},
             }
             print(
@@ -932,6 +1109,11 @@ def run_retro_part(
             del k_under, smaps_est, imgs_gt, gt_rss_r, gt_rss_f64, res_pmr, rss_hat
             _empty_cache_if_cuda(dev)
 
+        rec["peak_vram_mb"] = (
+            float(torch.cuda.max_memory_allocated(dev) / (1024 ** 2))
+            if dev.type == "cuda"
+            else 0.0
+        )
         completed_by_file[fn] = rec
         _save_retro()
         print(f"  checkpoint saved ({len(completed_by_file)}/{len(all_items)}) elapsed={(time.time()-t_all)/60:.1f}m", flush=True)
@@ -948,6 +1130,16 @@ def run_retro_part(
         _generate_retro_figure(
             a.out_dir, a.ocmr_cache, dev, promptmr_model, seed=a.seed, patch_size=a.patch_size
         )
+        if any(r["file"] == "fs_0016_3T.h5" for r in p2_records):
+            _generate_failure_fs0016_figure(
+                a.out_dir,
+                a.ocmr_cache,
+                dev,
+                promptmr_model,
+                nnunet_model,
+                seed=a.seed,
+                patch_size=a.patch_size,
+            )
     return ordered_records
 
 
@@ -1009,7 +1201,7 @@ def _build_prospective_summary(
         agg[mname] = {}
         for metric in (
             "fg_entropy", "r_myo", "r_lv", "lv_fac_auto_pct",
-            "myo_area_cm2", "tenengrad_heart", "dc_residual", "recon_seconds",
+            "myo_area_cm2", "empty_lv_frac", "tenengrad_heart", "dc_residual", "recon_seconds",
         ):
             arr = np.array(
                 [
@@ -1147,6 +1339,8 @@ def run_prospective_part(
         except Exception as exc:
             print(f"[Prospective] Warning: could not resume checkpoint ({exc}); starting fresh.", flush=True)
 
+    provenance = _collect_provenance(a.promptmr_cache, a.seed, dev)
+
     def _save_prospective():
         ordered = [completed_by_file[it["file"]] for it in selected if it["file"] in completed_by_file]
         skipped = [skipped_by_file[it["file"]] for it in selected if it["file"] in skipped_by_file]
@@ -1155,6 +1349,7 @@ def run_prospective_part(
             "s3_prefix": "data/us_",
             "methods": PROSPECTIVE_METHODS,
             "promptmr_model_version": "promptmr_v2",
+            "provenance": provenance,
             "n_completed": len(ordered),
             "n_total": len(selected),
             "records": ordered,
@@ -1168,6 +1363,8 @@ def run_prospective_part(
         fn = item["file"]
         if fn in completed_by_file or fn in skipped_by_file:
             continue
+        if dev.type == "cuda":
+            torch.cuda.reset_peak_memory_stats(dev)
         fpath = ensure_ocmr_file(fn, a.ocmr_cache)
         sl = load_ocmr_h5(fpath)
         C, Ky, Kx, T = sl.kspace.shape
@@ -1233,7 +1430,8 @@ def run_prospective_part(
                 dc_res = _compute_dc_residual(x_hat, k_under, mask, smaps, dev)
             elif mname == "promptmr_plus":
                 res = reconstruct_2dt_promptmr_plus(
-                    promptmr_model, k_under, mask, device=dev, compute_sens_per_coil=True
+                    promptmr_model, k_under, mask, device=dev, compute_sens_per_coil=True,
+                    periodic=False,
                 )
                 x_hat = None
                 rss = res["rss_reconstructed"]
@@ -1266,6 +1464,8 @@ def run_prospective_part(
             mets = _prospective_label_free_metrics(seg_out["pred"], seg_out["probs"], sp_yx)
             mets["dc_residual"] = float(dc_res)
             mets["recon_seconds"] = float(sec)
+            if mname == "promptmr_plus":
+                mets["acs_ky"] = int(res["acs_ky"])
             methods_out[mname] = mets
             scan_rss[mname] = np.asarray(rss, dtype=np.float32).copy()
             scan_pred[mname] = np.asarray(seg_out["pred"], dtype=np.uint8).copy()
@@ -1315,6 +1515,12 @@ def run_prospective_part(
             "r_eff": float(r_eff),
             "mask_mean": float(mask.mean()),
             "has_noise_prescan": bool(sl.meta["has_noise_prescan"]),
+            "mask_sha256": hashlib.sha256(mask.tobytes()).hexdigest()[:16],
+            "peak_vram_mb": (
+                float(torch.cuda.max_memory_allocated(dev) / (1024 ** 2))
+                if dev.type == "cuda"
+                else 0.0
+            ),
             "methods": methods_out,
         }
         completed_by_file[fn] = rec

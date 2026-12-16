@@ -153,3 +153,51 @@ def test_reconstruct_2dt_promptmr_plus_axis_and_periodic_wrap():
                 assert rss[ky, kx, t] == np.float32(ky * 100 + kx)
     assert res["acs_ky"] >= 4
     assert res["seconds"] >= 0.0
+
+
+class _RecordingPromptMR(nn.Module):
+    def __init__(self, C: int, T: int):
+        super().__init__()
+        self.C = C
+        self.T = T
+        self.adj_seen: list[list[int]] = []
+
+    def forward(
+        self,
+        masked_kspace: torch.Tensor,
+        mask: torch.Tensor,
+        num_low_frequencies: torch.Tensor,
+        mask_type=("cartesian",),
+        compute_sens_per_coil: bool = False,
+    ) -> dict:
+        # Decode all 5 adjacent frames from coil-0 first voxel real part (t + 1)
+        adj = []
+        for a_i in range(5):
+            val = masked_kspace[0, a_i * self.C, 0, 0, 0]
+            adj.append(int(round(float(val.item()))) - 1)
+        self.adj_seen.append(adj)
+        out_img = masked_kspace[0, 2 * self.C, :, :, 1].unsqueeze(0).to(torch.float32)
+        return {"img_pred": out_img}
+
+
+def test_reconstruct_2dt_promptmr_plus_nonperiodic_clamping():
+    C, Ky, Kx, T = 2, 6, 4, 7
+    k_under = np.zeros((C, Ky, Kx, T), dtype=np.complex64)
+    for t in range(T):
+        for ky in range(Ky):
+            for kx in range(Kx):
+                k_under[:, ky, kx, t] = complex(t + 1, ky * 100 + kx)
+    mask = np.zeros((Ky, Kx, T), dtype=bool)
+    for t in range(T):
+        for ky in range(Ky):
+            for kx in range(Kx):
+                mask[ky, kx, t] = ((ky + 3 * kx + 5 * t) % 2) == 0
+
+    mock = _RecordingPromptMR(C=C, T=T)
+    res = reconstruct_2dt_promptmr_plus(
+        mock, k_under, mask, device="cpu", compute_sens_per_coil=True, periodic=False
+    )
+    assert len(mock.adj_seen) == T
+    assert mock.adj_seen[0] == [0, 0, 0, 1, 2]
+    assert mock.adj_seen[T - 1] == [T - 3, T - 2, T - 1, T - 1, T - 1]
+    assert res["rss_reconstructed"].shape == (Ky, Kx, T)

@@ -148,6 +148,7 @@ def reconstruct_2dt_promptmr_plus(
     mask: np.ndarray,
     device: str | torch.device = "cuda",
     compute_sens_per_coil: bool = True,
+    periodic: bool = True,
 ) -> dict:
     """Run zero-shot PromptMR+ on `[C, Ky, Kx, T]` complex k-space and `[Ky, Kx, T]` mask.
 
@@ -169,7 +170,10 @@ def reconstruct_2dt_promptmr_plus(
     rss_out = np.zeros((Ky, Kx, T), dtype=np.float32)
 
     for t in range(T):
-        adj = [(t + dt) % T for dt in (-2, -1, 0, 1, 2)]
+        if periodic:
+            adj = [(t + dt) % T for dt in (-2, -1, 0, 1, 2)]
+        else:
+            adj = [min(max(t + dt, 0), T - 1) for dt in (-2, -1, 0, 1, 2)]
         k_adj = np.stack([k_tr[:, :, :, ti] for ti in adj], axis=0).reshape(1, 5 * C, Kx, Ky)
         k_t = torch.view_as_real(torch.as_tensor(k_adj, dtype=torch.complex64, device=dev))
         m_adj = np.stack(
