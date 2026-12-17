@@ -17,6 +17,8 @@ import argparse
 import json
 import math
 import os
+import re
+import subprocess
 import sys
 import tempfile
 import time
@@ -86,6 +88,57 @@ def parse_patients(text: str) -> list[str]:
     return validate_patients(text)
 
 
+def _current_git_sha() -> str:
+    try:
+        res = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+    if res.returncode != 0:
+        return "unknown"
+    sha = res.stdout.strip()
+    return sha if re.fullmatch(r"[0-9a-fA-F]{40}", sha) else "unknown"
+
+
+def _acdc_patient_number(patient: str) -> int | None:
+    match = re.fullmatch(r"patient(\d+)", str(patient).strip().lower())
+    return int(match.group(1)) if match is not None else None
+
+
+def _guard_acdc_train_overlap(patients: list[str], allow_overlap: bool) -> None:
+    if allow_overlap:
+        return
+    overlap = [
+        p for p in patients
+        if (num := _acdc_patient_number(p)) is not None and num <= 100
+    ]
+    if overlap:
+        raise ValueError(
+            "ACDC patients <= 100 overlap with nnU-Net Task027_ACDC training "
+            "folds; use independent ACDC testing cohort (patient101..150), "
+            "M&Ms (--dataset mnms), or pass --allow-acdc-train-overlap for "
+            "dev smoke checks"
+        )
+
+
+def _discover_acdc_all_test(acdc_dir: Path) -> list[str]:
+    found = []
+    for i in range(101, 151):
+        name = f"patient{i:03d}"
+        if (acdc_dir / name).exists():
+            found.append(name)
+    if not found:
+        raise FileNotFoundError(
+            "No independent test ACDC patient directories patient101..patient150 "
+            f"found under {acdc_dir}"
+        )
+    return validate_patients(found)
+
+
 def _atomic_write_json(path: Path, payload: dict) -> None:
     text = json.dumps(payload, indent=2, allow_nan=True)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -111,7 +164,12 @@ def _normalise_observed(vol_obs: np.ndarray, spacing, affine):
     return norm.intensity(vol_obs).astype(np.float32), norm
 
 
-def _eval_roi(patient_dir: Path, gt_vol: np.ndarray) -> tuple[int, int, int, int]:
+def _eval_roi(
+    gt_vol: np.ndarray,
+    gt_ed: np.ndarray | None = None,
+    gt_es: np.ndarray | None = None,
+    pad: int = 8,
+) -> tuple[int, int, int, int]:
     """Metric-time heart ROI; never passed to synthesis or reconstruction.
 
     Uses expert ED/ES GT label bbox if present, otherwise the dynamic cardiac
@@ -119,26 +177,26 @@ def _eval_roi(patient_dir: Path, gt_vol: np.ndarray) -> tuple[int, int, int, int
     """
     H, W = gt_vol.shape[0], gt_vol.shape[1]
     masks = []
-    for frame in ("01", "10"):
-        for ext in (".nii.gz", ".nii"):
-            p = patient_dir / f"{patient_dir.name}_frame{frame}_gt{ext}"
-            if p.exists():
-                masks.append(np.asarray(nib.load(str(p)).get_fdata()) > 0)
-                break
+    if gt_ed is not None:
+        masks.append(np.asarray(gt_ed) > 0)
+    if gt_es is not None:
+        masks.append(np.asarray(gt_es) > 0)
     if masks:
         union = np.any(np.stack(masks, axis=0), axis=0)
         proj = union.any(axis=2) if union.ndim == 3 else union
         ys, xs = np.nonzero(proj)
         if ys.size and xs.size:
             return (
-                max(0, int(ys.min())),
-                min(H, int(ys.max()) + 1),
-                max(0, int(xs.min())),
-                min(W, int(xs.max()) + 1),
+                max(0, int(ys.min()) - int(pad)),
+                min(H, int(ys.max()) + 1 + int(pad)),
+                max(0, int(xs.min()) - int(pad)),
+                min(W, int(xs.max()) + 1 + int(pad)),
             )
-    # Metric-time fallback documented above: use dynamic cardiac ROI from GT.
-    gt_rss = np.abs(gt_vol).mean(axis=3) if gt_vol.ndim == 4 else np.abs(gt_vol)
-    r0, r1, c0, c1, _, _ = find_dynamic_heart_roi(gt_rss)
+    # Metric-time fallback: 2D dynamic heart activity from temporal std summed
+    # over slices. Never pass the [H, W, D] spatial stack to the ROI finder.
+    dyn = np.std(np.abs(gt_vol), axis=3).sum(axis=2)
+    proxy = np.stack([np.zeros_like(dyn), dyn], axis=-1)
+    r0, r1, c0, c1, _, _ = find_dynamic_heart_roi(proxy)
     return r0, r1, c0, c1
 
 
@@ -157,7 +215,7 @@ def _metrics_dict(pred: np.ndarray, gt: np.ndarray, roi) -> dict:
     def _block(a: np.ndarray, b: np.ndarray):
         mse = float(np.mean((a - b) ** 2))
         psnr = float(10.0 * np.log10(1.0 / max(mse, 1e-12)))
-        dr = max(float(np.max(np.abs(b))), float(np.max(np.abs(a))), 1.0)
+        dr = max(float(np.max(b) - np.min(b)), 1.0)
         sh, sw = a.shape[0], a.shape[1]
         win = min(7, sh, sw)
         if win % 2 == 0:
@@ -230,6 +288,7 @@ BASE_METHODS_MULTICOIL = (
     "gauge_linear_z",
     "gauge_cubic_z",
     "svf_magnitude",
+    "metamorphosis_magnitude",
     "gauge_svf_4d",
     "gauge_metamorphosis_4d",
 )
@@ -264,6 +323,19 @@ def _assemble_full_volume(
     H, W, _, T = obs.shape
     if obs.shape[2] != z_obs.size or hid.shape[2] != z_hid.size:
         raise ValueError("Slice count mismatch while assembling full 4D volume")
+    if (
+        np.unique(z_obs).size != z_obs.size
+        or np.unique(z_hid).size != z_hid.size
+        or np.intersect1d(z_obs, z_hid).size != 0
+        or z_obs.size + z_hid.size != int(D)
+        or np.any(z_obs < 0)
+        or np.any(z_obs >= int(D))
+        or np.any(z_hid < 0)
+        or np.any(z_hid >= int(D))
+    ):
+        raise ValueError(
+            "Incomplete or overlapping slice partition in _assemble_full_volume"
+        )
     out = np.zeros((H, W, int(D), T), dtype=np.float32)
     filled = np.zeros(int(D), dtype=bool)
     for pos, d in enumerate(z_obs):
@@ -273,12 +345,9 @@ def _assemble_full_volume(
         out[:, :, int(d), :] = hid[:, :, pos, :]
         filled[int(d)] = True
     if not filled.all():
-        known = np.where(filled)[0]
-        if known.size == 0:
-            raise ValueError("No slices available while assembling full 4D volume")
-        for d in np.where(~filled)[0]:
-            nearest = int(known[int(np.argmin(np.abs(known - int(d))))])
-            out[:, :, int(d), :] = out[:, :, nearest, :]
+        raise ValueError(
+            "Incomplete or overlapping slice partition in _assemble_full_volume"
+        )
     return out
 
 
@@ -292,25 +361,87 @@ def _geometry_scores(
     slice_idx: np.ndarray | None = None,
 ) -> dict:
     """Exact 3D Dice/HD95 for RV/MYO/LV averaged over expert ED and ES frames."""
+    sp = tuple(float(s) for s in spacing)
+    sl = None
+    spacing_eval = sp
+    use_per_slice_2d = False
+    if slice_idx is not None:
+        sl = np.asarray(slice_idx, dtype=int).reshape(-1)
+        if sl.size == 0:
+            raise ValueError("slice_idx must be non-empty when provided")
+        if sl.size >= 2:
+            diffs = np.diff(sl)
+            if np.all(diffs == diffs[0]) and int(diffs[0]) != 0:
+                spacing_eval = (sp[0], sp[1], sp[2] * float(diffs[0]))
+            else:
+                use_per_slice_2d = True
+        else:
+            use_per_slice_2d = True
+
+    def _compare_frame(p_mask: np.ndarray, g_mask: np.ndarray) -> dict:
+        if not use_per_slice_2d:
+            cmp = geom_compare(p_mask, g_mask, spacing_eval)
+            return {"dice": float(cmp["dice"]), "hd95": float(cmp["hd95"])}
+        dice_vals, hd95_vals = [], []
+        for pos in range(sl.size):
+            cmp2 = geom_compare(
+                p_mask[:, :, pos], g_mask[:, :, pos], (sp[0], sp[1])
+            )
+            dice_vals.append(float(cmp2["dice"]))
+            hval = float(cmp2["hd95"])
+            if np.isfinite(hval):
+                hd95_vals.append(hval)
+        return {
+            "dice": float(np.mean(dice_vals)) if dice_vals else float("nan"),
+            "hd95": float(np.mean(hd95_vals)) if hd95_vals else float("nan"),
+        }
+
     scores: dict[str, dict] = {}
+    missing_seg_count = 0
+    gt_nonempty_count = 0
     for name, code in (("rv", 1), ("myo", 2), ("lv", 3)):
         dices, hd95s = [], []
+        gt_nonempty_any = False
+        missed_any = False
         for fr, gt3 in ((int(ed_idx), gt_ed), (int(es_idx), gt_es)):
-            if slice_idx is None:
+            if sl is None:
                 p_mask = np.asarray(pred_4d[..., fr] == code, dtype=bool)
                 g_mask = np.asarray(gt3 == code, dtype=bool)
             else:
-                sl = np.asarray(slice_idx, dtype=int)
                 p_mask = np.asarray(pred_4d[:, :, sl, fr] == code, dtype=bool)
                 g_mask = np.asarray(gt3[:, :, sl] == code, dtype=bool)
-            cmp = geom_compare(p_mask, g_mask, spacing)
+            g_nonempty = bool(g_mask.any())
+            gt_nonempty_any = gt_nonempty_any or g_nonempty
+            if g_nonempty:
+                gt_nonempty_count += 1
+            if g_nonempty and not bool(p_mask.any()):
+                missing_seg_count += 1
+                missed_any = True
+                dices.append(0.0)
+                hd95s.append(float("nan"))
+                continue
+            cmp = _compare_frame(p_mask, g_mask)
             dices.append(float(cmp["dice"]))
-            hd95s.append(float(cmp["hd95"]))
-        valid_h = [h for h in hd95s if np.isfinite(h)]
+            hval = float(cmp["hd95"])
+            if g_nonempty and not np.isfinite(hval):
+                missed_any = True
+            hd95s.append(hval)
+        if missed_any:
+            hd95 = float("nan")
+        else:
+            valid_h = [h for h in hd95s if np.isfinite(h)]
+            hd95 = float(np.mean(valid_h)) if valid_h else float("nan")
         scores[name] = {
             "dice": float(np.mean(dices)) if dices else float("nan"),
-            "hd95": float(np.mean(valid_h)) if valid_h else float("nan"),
+            "hd95": hd95,
+            "gt_nonempty": bool(gt_nonempty_any),
         }
+    scores["missing_seg_count"] = int(missing_seg_count)
+    scores["gt_nonempty_count"] = int(gt_nonempty_count)
+    scores["missing_seg_frac"] = float(
+        missing_seg_count / max(gt_nonempty_count, 1)
+    )
+    scores["hd95_all_detected"] = bool(missing_seg_count == 0)
     return scores
 
 
@@ -334,8 +465,14 @@ def _clinical_eval_from_pred(
         slice_idx=np.asarray(z_hid_idx, dtype=int),
     )
 
-    def _mean_finite(values):
-        valid = [float(v) for v in values if np.isfinite(float(v))]
+    def _mean_hd95(block: dict) -> float:
+        valid = []
+        for k in ("rv", "myo", "lv"):
+            hval = float(block[k]["hd95"])
+            if not np.isfinite(hval) and bool(block[k].get("gt_nonempty", True)):
+                return float("nan")
+            if np.isfinite(hval):
+                valid.append(hval)
         return float(np.mean(valid)) if valid else float("nan")
 
     gt_lv_ef = float(ctx["gt_lv_ef"])
@@ -361,16 +498,20 @@ def _clinical_eval_from_pred(
         "rv_hd95_mm": float(full["rv"]["hd95"]),
         "myo_hd95_mm": float(full["myo"]["hd95"]),
         "lv_hd95_mm": float(full["lv"]["hd95"]),
-        "mean_hd95_mm": _mean_finite(
-            [full[k]["hd95"] for k in ("rv", "myo", "lv")]
-        ),
+        "mean_hd95_mm": _mean_hd95(full),
+        "missing_seg_count": int(full["missing_seg_count"]),
+        "gt_nonempty_count": int(full["gt_nonempty_count"]),
+        "missing_seg_frac": float(full["missing_seg_frac"]),
+        "hd95_all_detected": bool(full["hd95_all_detected"]),
         "hidden_rv_dice_3d": float(hidden["rv"]["dice"]),
         "hidden_myo_dice_3d": float(hidden["myo"]["dice"]),
         "hidden_lv_dice_3d": float(hidden["lv"]["dice"]),
         "hidden_mean_dice_3d": float(np.mean(hidden_dices)),
-        "hidden_mean_hd95_mm": _mean_finite(
-            [hidden[k]["hd95"] for k in ("rv", "myo", "lv")]
-        ),
+        "hidden_mean_hd95_mm": _mean_hd95(hidden),
+        "hidden_missing_seg_count": int(hidden["missing_seg_count"]),
+        "hidden_gt_nonempty_count": int(hidden["gt_nonempty_count"]),
+        "hidden_missing_seg_frac": float(hidden["missing_seg_frac"]),
+        "hidden_hd95_all_detected": bool(hidden["hd95_all_detected"]),
         "abs_lv_ef_err_auto_pp": float(abs(lv_ef_auto - gt_lv_ef)),
         "abs_lv_ef_err_oracle_pp": float(abs(lv_ef_ora - gt_lv_ef)),
         "abs_rv_ef_err_auto_pp": float(abs(rv_ef_auto - gt_rv_ef)),
@@ -497,8 +638,29 @@ def _bootstrap_ci(deltas: list[float], seed: int = 0, n_boot: int = 1000):
     return [float(lo), float(hi)]
 
 
+IMAGE_PAIR_METRICS = ("psnr_full", "psnr_roi", "ssim_roi", "hfen_roi")
+CLINICAL_PAIR_METRICS = (
+    "mean_dice_3d",
+    "hidden_mean_dice_3d",
+    "myo_dice_3d",
+    "hidden_myo_dice_3d",
+    "lv_dice_3d",
+    "hidden_lv_dice_3d",
+    "mean_hd95_mm",
+    "hidden_mean_hd95_mm",
+    "abs_lv_ef_err_auto_pp",
+    "abs_lv_ef_err_oracle_pp",
+    "abs_rv_ef_err_oracle_pp",
+    "abs_lv_edv_err_ml",
+    "abs_lv_esv_err_ml",
+    "abs_myo_mass_ed_err_g",
+    "missing_seg_frac",
+)
+ALL_PAIR_METRICS = IMAGE_PAIR_METRICS + CLINICAL_PAIR_METRICS
+
+
 def _paired_comparisons(records: list[dict]) -> dict:
-    """Per-patient paired PSNR comparisons for pre-declared method pairs."""
+    """Per-patient paired comparisons for pre-declared method pairs and metrics."""
     by_key: dict[tuple[str, str], list[dict]] = {}
     for rec in records:
         key = (str(rec.get("mode", "")), str(rec.get("holdout", "")))
@@ -509,7 +671,12 @@ def _paired_comparisons(records: list[dict]) -> dict:
             pairs = (
                 ("gauge_metamorphosis_4d", "linear_z_mag"),
                 ("gauge_svf_4d", "linear_z_mag"),
+                ("metamorphosis_magnitude", "linear_z_mag"),
+                ("svf_magnitude", "linear_z_mag"),
                 ("gauge_metamorphosis_4d", "gauge_svf_4d"),
+                ("gauge_metamorphosis_4d", "svf_magnitude"),
+                ("metamorphosis_magnitude", "svf_magnitude"),
+                ("gauge_metamorphosis_4d", "metamorphosis_magnitude"),
             )
         else:
             pairs = (
@@ -518,39 +685,54 @@ def _paired_comparisons(records: list[dict]) -> dict:
                 ("gauge_metamorphosis_4d", "gauge_svf_4d"),
             )
         mode_out = out.setdefault(mode, {}).setdefault(holdout, {})
+        n_total = len(recs)
         for a, b in pairs:
-            deltas = []
-            for rec in recs:
-                methods = rec.get("methods", {})
-                ma = methods.get(a)
-                mb = methods.get(b)
-                if not ma or not mb:
-                    continue
-                va = ma.get("psnr_full")
-                vb = mb.get("psnr_full")
-                if va is None or vb is None:
-                    continue
-                va, vb = float(va), float(vb)
-                if np.isfinite(va) and np.isfinite(vb):
-                    deltas.append(va - vb)
-            if not deltas:
-                continue
-            arr = np.asarray(deltas, dtype=np.float64)
-            mode_out[f"{a} - {b}"] = {
-                "n": int(arr.size),
-                "mean_delta": float(np.mean(arr)),
-                "median_delta": float(np.median(arr)),
-                "wins": int(np.sum(arr > 0.0)),
-                "ci95": _bootstrap_ci(deltas, seed=0),
-            }
+            for metric in ALL_PAIR_METRICS:
+                deltas: list[float] = []
+                for rec in recs:
+                    methods = rec.get("methods", {})
+                    ma = methods.get(a)
+                    mb = methods.get(b)
+                    if not ma or not mb:
+                        continue
+                    va = ma.get(metric)
+                    vb = mb.get(metric)
+                    if va is None or vb is None:
+                        continue
+                    va, vb = float(va), float(vb)
+                    if np.isfinite(va) and np.isfinite(vb):
+                        deltas.append(va - vb)
+                arr = np.asarray(deltas, dtype=np.float64)
+                mode_out.setdefault(metric, {})[f"{a} - {b}"] = {
+                    "n": int(n_total),
+                    "n_valid": int(arr.size),
+                    "n_missing": int(n_total - arr.size),
+                    "mean_delta": (
+                        float(np.mean(arr)) if arr.size else float("nan")
+                    ),
+                    "median_delta": (
+                        float(np.median(arr)) if arr.size else float("nan")
+                    ),
+                    "wins": int(np.sum(arr > 0.0)) if arr.size else 0,
+                    "ties": int(np.sum(arr == 0.0)) if arr.size else 0,
+                    "ci95": _bootstrap_ci(deltas, seed=0),
+                }
     return out
 
 
 def _spatial_split(D: int) -> tuple[np.ndarray, np.ndarray]:
-    z_obs = np.arange(0, D, 2)
+    if int(D) < 3:
+        raise ValueError("Need D >= 3 to split observed and hidden slices")
+    D = int(D)
+    if D % 2 == 1:
+        z_obs = np.arange(0, D, 2, dtype=int)
+        z_hid = np.arange(1, D - 1, 2, dtype=int)
+    else:
+        z_hid = np.arange(1, D - 1, 2, dtype=int)
+        hid_set = set(z_hid.tolist())
+        z_obs = np.array([d for d in range(D) if d not in hid_set], dtype=int)
     if z_obs.size < 2:
-        raise ValueError("Need at least two observed even slices")
-    z_hid = np.arange(1, int(z_obs[-1]), 2)
+        raise ValueError("Need at least two observed slices")
     if z_hid.size == 0:
         raise ValueError("No interior odd hidden slices")
     return z_obs, z_hid
@@ -572,7 +754,7 @@ def _synthesize_spatial_methods(
     full_D: int | None = None,
     clinical_ctx: dict | None = None,
 ) -> dict:
-    sx, sy, sz = spacing
+    sy, sx, sz = spacing
     z_obs_mm = z_obs_idx.astype(np.float64) * float(sz)
     z_hid_mm = z_hid_idx.astype(np.float64) * float(sz)
     out = {}
@@ -711,7 +893,7 @@ def evaluate_magnitude(
             for name, method, align in methods:
                 res = synthesize_volume_4d(
                     vol_obs_t, z_obs_mm, z_hid_mm,
-                    (float(spacing[0]), float(spacing[1])),
+                    (float(spacing[1]), float(spacing[0])),
                     method=method, align_stack=bool(align),
                     steps=tuple(steps), device=device,
                 )
@@ -906,7 +1088,7 @@ def evaluate_multicoil(
             for name, method, align in methods:
                 res = synthesize_volume_4d(
                     x_full, z_obs_mm, z_hid_mm,
-                    (float(spacing[0]), float(spacing[1])),
+                    (float(spacing[1]), float(spacing[0])),
                     method=method, align_stack=bool(align),
                     steps=tuple(steps), device=device,
                 )
@@ -1038,6 +1220,31 @@ def _summarise(records: list[dict]) -> dict:
 def _markdown(payload: dict) -> str:
     lines = ["# Phase 4A.3 Development Report — Physical 4D Volume Synthesis", ""]
     summary = payload["summary"]
+
+    def _paired_table(metric: str, comps: dict, title: str) -> None:
+        lines.extend(
+            [
+                title,
+                "",
+                "| Comparison | n | n_valid | n_missing | mean_delta | "
+                "median_delta | wins | ties | ci95 |",
+                "|---|---:|---:|---:|---:|---:|---:|---:|---|",
+            ]
+        )
+        for cname, st in comps.items():
+            ci = st.get("ci95")
+            ci_txt = (
+                "None" if ci is None
+                else f"[{ci[0]:.4f}, {ci[1]:.4f}]"
+            )
+            lines.append(
+                f"| {cname} | {st['n']} | {st['n_valid']} | "
+                f"{st['n_missing']} | {st['mean_delta']:.4f} | "
+                f"{st['median_delta']:.4f} | {st['wins']} | "
+                f"{st['ties']} | {ci_txt} |"
+            )
+        lines.append("")
+
     for mode in payload["modes"]:
         lines += [f"## Mode: {mode}", ""]
         for holdout in payload["holdouts"]:
@@ -1067,26 +1274,76 @@ def _markdown(payload: dict) -> str:
                     f"{g('inv_cons_max_mm'):.4f} |"
                 )
             lines.append("")
+
+            has_clinical = any(
+                "mean_dice_3d" in m for m in table.values()
+            )
+            if has_clinical:
+                lines += [
+                    "Clinical summary:",
+                    "",
+                    "| Method | mean_dice_3d | hidden_mean_dice_3d | "
+                    "myo_dice_3d | hidden_myo_dice_3d | lv_dice_3d | "
+                    "hidden_lv_dice_3d | mean_hd95_mm | hidden_mean_hd95_mm | "
+                    "abs_lv_ef_err_auto_pp | abs_lv_ef_err_oracle_pp | "
+                    "abs_rv_ef_err_oracle_pp | abs_lv_edv_err_ml | "
+                    "abs_lv_esv_err_ml | abs_myo_mass_ed_err_g | "
+                    "missing_seg_frac |",
+                    "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
+                    "---:|---:|---:|---:|---:|---:|",
+                ]
+                for name, m in table.items():
+                    def gc(k):
+                        return float(m.get(k, float("nan")))
+                    lines.append(
+                        f"| {name} | {gc('mean_dice_3d'):.4f} | "
+                        f"{gc('hidden_mean_dice_3d'):.4f} | "
+                        f"{gc('myo_dice_3d'):.4f} | "
+                        f"{gc('hidden_myo_dice_3d'):.4f} | "
+                        f"{gc('lv_dice_3d'):.4f} | "
+                        f"{gc('hidden_lv_dice_3d'):.4f} | "
+                        f"{gc('mean_hd95_mm'):.4f} | "
+                        f"{gc('hidden_mean_hd95_mm'):.4f} | "
+                        f"{gc('abs_lv_ef_err_auto_pp'):.4f} | "
+                        f"{gc('abs_lv_ef_err_oracle_pp'):.4f} | "
+                        f"{gc('abs_rv_ef_err_oracle_pp'):.4f} | "
+                        f"{gc('abs_lv_edv_err_ml'):.4f} | "
+                        f"{gc('abs_lv_esv_err_ml'):.4f} | "
+                        f"{gc('abs_myo_mass_ed_err_g'):.4f} | "
+                        f"{gc('missing_seg_frac'):.4f} |"
+                    )
+                lines.append("")
+
             paired = (
                 summary.get("paired_comparisons", {})
                 .get(mode, {})
                 .get(holdout)
             )
             if paired:
-                lines += [
-                    "Paired PSNR comparisons:",
-                    "",
-                    "| Comparison | n | mean_delta | median_delta | wins | ci95 |",
-                    "|---|---:|---:|---:|---:|---|",
-                ]
-                for cname, st in paired.items():
-                    ci = st.get("ci95")
-                    ci_txt = "None" if ci is None else f"[{ci[0]:.4f}, {ci[1]:.4f}]"
-                    lines.append(
-                        f"| {cname} | {st['n']} | {st['mean_delta']:.4f} | "
-                        f"{st['median_delta']:.4f} | {st['wins']} | {ci_txt} |"
+                for metric in IMAGE_PAIR_METRICS:
+                    comps = paired.get(metric)
+                    if not comps:
+                        continue
+                    title = (
+                        "Paired PSNR comparisons:"
+                        if metric == "psnr_full"
+                        else f"Paired {metric} comparisons:"
                     )
-                lines.append("")
+                    _paired_table(metric, comps, title)
+                if has_clinical:
+                    clinical_metrics = [
+                        metric for metric in CLINICAL_PAIR_METRICS
+                        if paired.get(metric)
+                    ]
+                    if clinical_metrics:
+                        lines += ["Paired clinical comparisons:", ""]
+                        for metric in clinical_metrics:
+                            lines += [f"### {metric}", ""]
+                            _paired_table(
+                                metric,
+                                paired[metric],
+                                f"Paired clinical {metric} comparisons:",
+                            )
     return "\n".join(lines) + "\n"
 
 
@@ -1108,6 +1365,10 @@ def run(args) -> dict:
     include_aligned = bool(getattr(args, "include_aligned", False))
     clinical = bool(getattr(args, "clinical", False))
     resume = bool(getattr(args, "resume", False))
+    allow_sha_mismatch = bool(getattr(args, "allow_sha_mismatch", False))
+    allow_acdc_train_overlap = bool(
+        getattr(args, "allow_acdc_train_overlap", False)
+    )
 
     acdc_dir = Path(args.acdc_dir)
     if not acdc_dir.is_absolute():
@@ -1121,7 +1382,13 @@ def run(args) -> dict:
     patients: list[str] = []
     tasks: list[dict] = []
     if dataset == "acdc":
-        patients = validate_patients(args.patients)
+        patients_arg = getattr(args, "patients", DEFAULT_PATIENTS)
+        if str(patients_arg).strip() == "all_test":
+            patients = _discover_acdc_all_test(acdc_dir)
+        else:
+            patients = validate_patients(patients_arg)
+        if clinical:
+            _guard_acdc_train_overlap(patients, allow_acdc_train_overlap)
         for patient in patients:
             patient_dir = acdc_dir / patient
             if not patient_dir.exists():
@@ -1140,8 +1407,11 @@ def run(args) -> dict:
         if not mnms_root.exists():
             raise FileNotFoundError(f"Missing M&Ms root directory {mnms_root}")
         cases = find_mnms_cases(str(mnms_root), require_gt=True)
-        per_vendor = int(getattr(args, "per_vendor", 5))
-        selected = select_stratified_cases(cases, per_vendor=per_vendor)
+        per_vendor = int(getattr(args, "per_vendor", 20))
+        if per_vendor < 0:
+            raise ValueError("--per-vendor must be >= 0")
+        select_n = len(cases) if per_vendor == 0 else per_vendor
+        selected = select_stratified_cases(cases, per_vendor=select_n)
         if not selected:
             raise ValueError(f"No M&Ms cases with GT found under {mnms_root}")
         for case in selected:
@@ -1169,6 +1439,16 @@ def run(args) -> dict:
         )
 
     ckpt_path = out_dir / "phase4a_4a3_ckpt.json"
+    provenance = {
+        "git_sha": _current_git_sha(),
+        "dataset": dataset,
+        "modes": modes,
+        "holdouts": holdouts,
+        "steps": list(steps),
+        "clinical": clinical,
+        "include_aligned": include_aligned,
+        "patients": patients,
+    }
     cfg = {
         "dataset": dataset,
         "modes": modes,
@@ -1181,20 +1461,33 @@ def run(args) -> dict:
     by_patient: dict[str, list[dict]] = {}
     if resume and ckpt_path.exists():
         prev = json.loads(ckpt_path.read_text(encoding="utf-8"))
-        prev_cfg = prev.get("config", {})
+        prev_prov = prev.get("provenance")
+        if not isinstance(prev_prov, dict):
+            raise ValueError(
+                "Checkpoint provenance/SHA mismatch; start a fresh run "
+                "directory or pass matching commit"
+            )
+        if (
+            prev_prov.get("git_sha") != provenance["git_sha"]
+            and not allow_sha_mismatch
+        ):
+            raise ValueError(
+                "Checkpoint provenance/SHA mismatch; start a fresh run "
+                "directory or pass matching commit"
+            )
         for key in (
             "dataset",
             "modes",
             "holdouts",
             "steps",
-            "patients",
             "clinical",
             "include_aligned",
         ):
-            if prev_cfg.get(key) != cfg[key]:
+            if prev_prov.get(key) != provenance[key]:
                 raise ValueError(
-                    f"Checkpoint config mismatch for {key}: "
-                    f"{prev_cfg.get(key)!r} != {cfg[key]!r}"
+                    f"Checkpoint provenance/SHA mismatch for {key}: "
+                    f"{prev_prov.get(key)!r} != {provenance[key]!r}; "
+                    "start a fresh run directory or pass matching commit"
                 )
         by_patient = {
             str(k): list(v)
@@ -1218,6 +1511,7 @@ def run(args) -> dict:
             {
                 "stage": "4A.3",
                 "config": cfg,
+                "provenance": provenance,
                 "by_patient": by_patient,
                 "records": all_recs,
             },
@@ -1232,24 +1526,23 @@ def run(args) -> dict:
         if task["acdc"]:
             patient_dir = task["patient_dir"]
             vol4d = load_acdc_patient(str(patient_dir))
-            vol = np.asarray(vol4d.data, dtype=np.float32)
-            spacing = tuple(float(s) for s in vol4d.spacing)
+            raw_sp = tuple(float(s) for s in vol4d.spacing)
+            vol = np.transpose(
+                np.asarray(vol4d.data, dtype=np.float32), (1, 0, 2, 3)
+            )
+            spacing = (raw_sp[1], raw_sp[0], raw_sp[2])
             affine = np.asarray(vol4d.affine)
-            roi = _eval_roi(patient_dir, vol)
-            if clinical:
-                (
-                    lab_ed_gt,
-                    lab_es_gt,
-                    ed_idx,
-                    es_idx,
-                    info,
-                ) = _load_acdc_clinical_gt(patient_dir, patient)
-                pathology = str(info.get("Group", "-"))
-            else:
-                info = S.read_info(str(patient_dir))
-                pathology = str(info.get("Group", "-"))
-                lab_ed_gt = lab_es_gt = None
-                ed_idx = es_idx = None
+            (
+                lab_ed_gt,
+                lab_es_gt,
+                ed_idx,
+                es_idx,
+                info,
+            ) = _load_acdc_clinical_gt(patient_dir, patient)
+            lab_ed_gt = np.transpose(np.asarray(lab_ed_gt), (1, 0, 2))
+            lab_es_gt = np.transpose(np.asarray(lab_es_gt), (1, 0, 2))
+            roi = _eval_roi(vol, lab_ed_gt, lab_es_gt, pad=8)
+            pathology = str(info.get("Group", "-"))
         else:
             case = task["case"]
             (
@@ -1259,11 +1552,16 @@ def run(args) -> dict:
                 ed_idx,
                 es_idx,
             ) = load_mnms_case(case, remap_to_acdc=True)
-            vol = np.asarray(vol4d.data, dtype=np.float32)
-            spacing = tuple(float(s) for s in vol4d.spacing)
+            raw_sp = tuple(float(s) for s in vol4d.spacing)
+            vol = np.transpose(
+                np.asarray(vol4d.data, dtype=np.float32), (1, 0, 2, 3)
+            )
+            spacing = (raw_sp[1], raw_sp[0], raw_sp[2])
             affine = np.asarray(vol4d.affine)
+            lab_ed_gt = np.transpose(np.asarray(lab_ed_gt), (1, 0, 2))
+            lab_es_gt = np.transpose(np.asarray(lab_es_gt), (1, 0, 2))
             patient_dir = Path(".")
-            roi = _eval_roi(patient_dir, vol)
+            roi = _eval_roi(vol, lab_ed_gt, lab_es_gt, pad=8)
             pathology = str(case.pathology)
             info = {
                 "Group": case.pathology,
@@ -1329,6 +1627,7 @@ def run(args) -> dict:
         "modes": modes,
         "holdouts": holdouts,
         "steps": list(steps),
+        "provenance": provenance,
         "records": records,
         "summary": _summarise(records),
     }
@@ -1344,10 +1643,12 @@ def main():
     parser.add_argument("--acdc-dir", type=Path, default=Path("data/acdc"))
     parser.add_argument("--dataset", choices=("acdc", "mnms"), default="acdc")
     parser.add_argument("--mnms-root", type=Path, default=None)
-    parser.add_argument("--per-vendor", type=int, default=5)
+    parser.add_argument("--per-vendor", type=int, default=20)
     parser.add_argument("--clinical", action="store_true")
     parser.add_argument("--nnunet-cache", type=Path, default=Path("data/nnunet_acdc"))
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--allow-sha-mismatch", action="store_true")
+    parser.add_argument("--allow-acdc-train-overlap", action="store_true")
     parser.add_argument("--include-aligned", action="store_true")
     parser.add_argument("--patients", default=DEFAULT_PATIENTS)
     parser.add_argument("--out-dir", type=Path, default=Path("results/phase4a_dev_4a3"))

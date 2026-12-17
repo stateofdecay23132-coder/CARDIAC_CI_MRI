@@ -2,10 +2,17 @@
 
 Classical / geometric / variational 4D methods only (no INR4D):
   * linear and natural cubic B-spline interpolation along physical z (mm),
-  * gauge-covariant singular SVF registration with RKHS velocity smoothing,
-  * gauge-covariant VarPro image metamorphosis (transport + topological source),
+  * smooth empirical inter-slice phase alignment + symmetric SVF registration
+    with RKHS velocity smoothing,
+  * symmetric half-angle VarPro image metamorphosis (transport + topological source),
   * strict zero-leakage multi-coil observation simulator,
   * breath-hold slice-stack alignment estimated from observed data only.
+
+Terminology note: ``estimate_z_phase_transport`` is a smooth empirical inter-slice
+phase-alignment heuristic. It is exactly equivariant to global U(1) slice phase
+shifts in the high-SNR limit and approximate for slowly varying spatial phase
+ramps (smoothing error O(sigma^2 ||grad psi||^2)); it is NOT a strictly locally
+U(1)-gauge-covariant fiber-bundle connection.
 """
 
 from __future__ import annotations
@@ -191,7 +198,7 @@ def gaussian_smooth_2d_mm(
 
 
 # ---------------------------------------------------------------------------
-# 1.2 Gauge-covariant z-bundle phase transport
+# 1.2 Smooth empirical inter-slice phase-alignment heuristic
 # ---------------------------------------------------------------------------
 def estimate_z_phase_transport(
     x0: torch.Tensor,
@@ -200,7 +207,13 @@ def estimate_z_phase_transport(
     noise_floor: float = GAUGE_NOISE_FLOOR,
     sigma_mm: float = GAUGE_SIGMA_MM,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Singularity-free gauge-covariant phase transport between two slices."""
+    """Smooth empirical inter-slice phase-alignment heuristic between two slices.
+
+    Exact global U(1) slice-phase equivariance in the high-SNR limit; approximate
+    for slowly varying spatial phase ramps with smoothing error
+    O(sigma^2 ||grad psi||^2). This is NOT a strictly locally U(1)-gauge-covariant
+    fiber-bundle connection.
+    """
     if not isinstance(x0, torch.Tensor):
         x0 = torch.as_tensor(x0)
     H, W = x0.shape[0], x0.shape[1]
@@ -226,6 +239,32 @@ def _phase_exp(alpha: float, theta_eff: torch.Tensor) -> torch.Tensor:
     return torch.complex(
         torch.cos(float(alpha) * theta_eff), -torch.sin(float(alpha) * theta_eff)
     )
+
+
+def _symmetric_half_angle_frame(
+    w0: torch.Tensor,
+    w1: torch.Tensor,
+    spacing_xy: tuple[float, float],
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Exact reversal-invariant half-angle midpoint frame for two slices.
+
+    With h = exp(i * theta_eff / 2), define w0_sym = h^* w0 and w1_sym = h w1.
+    Under slice swap theta_eff -> -theta_eff, so w0_sym and w1_sym swap and
+    r_mid = w1_sym - w0_sym flips sign exactly even for spatially varying phase.
+    """
+    if not w0.is_complex():
+        theta_eff = torch.zeros(
+            (w0.shape[0], w0.shape[1]), dtype=w0.dtype, device=w0.device
+        )
+        return w0, w1, theta_eff
+    _, theta_eff = estimate_z_phase_transport(
+        w0.detach(), w1.detach(), spacing_xy,
+        noise_floor=GAUGE_NOISE_FLOOR, sigma_mm=GAUGE_SIGMA_MM,
+    )
+    h = torch.complex(torch.cos(0.5 * theta_eff), torch.sin(0.5 * theta_eff))
+    w0_sym = h.conj()[..., None] * w0
+    w1_sym = h[..., None] * w1
+    return w0_sym, w1_sym, theta_eff
 
 
 # ---------------------------------------------------------------------------
@@ -310,7 +349,7 @@ def _synthesize_gauge_linear_z(
     spacing_xy: tuple[float, float],
     device: str | torch.device = "cpu",
 ) -> np.ndarray:
-    """Zero-warping pairwise gauge-covariant phase transport + linear z blend."""
+    """Zero-warping pairwise empirical phase alignment + linear z blend."""
     vol = np.asarray(vol_obs)
     z_o = np.asarray(z_obs_mm, dtype=np.float64).reshape(-1)
     z_q = np.asarray(z_query_mm, dtype=np.float64).reshape(-1)
@@ -354,7 +393,7 @@ def _synthesize_gauge_cubic_z(
     spacing_xy: tuple[float, float],
     device: str | torch.device = "cpu",
 ) -> np.ndarray:
-    """Zero-warping cumulative gauge-covariant z phase unwrapping + cubic B-spline."""
+    """Zero-warping cumulative empirical phase alignment + cubic B-spline."""
     vol = np.asarray(vol_obs)
     z_o = np.asarray(z_obs_mm, dtype=np.float64).reshape(-1)
     z_q = np.asarray(z_query_mm, dtype=np.float64).reshape(-1)
@@ -488,14 +527,10 @@ def _pair_loss_terms(
     u_pos = integrate_svf_mm(v_mm, 0.5, spacing_xy)
     w0 = warp_2dt_mm(y0, u_neg, spacing_xy)
     w1 = warp_2dt_mm(y1, u_pos, spacing_xy)
-    if y0.is_complex():
-        u_z, _ = estimate_z_phase_transport(
-            w0.detach(), w1.detach(), spacing_xy,
-            noise_floor=GAUGE_NOISE_FLOOR, sigma_mm=GAUGE_SIGMA_MM,
-        )
-        r_mid = u_z[..., None] * w1 - w0
-    else:
-        r_mid = w1 - w0
+    w0_sym, w1_sym, _ = _symmetric_half_angle_frame(
+        w0, w1, spacing_xy
+    )
+    r_mid = w1_sym - w0_sym
     reg = _strain_reg(v_mm, spacing_xy, dz_mm)
     if objective == "svf":
         loss = 0.5 * (r_mid.abs() ** 2).mean() + float(lam_v) * reg
@@ -626,19 +661,12 @@ def _pair_result(
         u_pos = integrate_svf_mm(v_mm, 0.5, spacing_xy)
         w0 = warp_2dt_mm(y0, u_neg, spacing_xy)
         w1 = warp_2dt_mm(y1, u_pos, spacing_xy)
-        if y0.is_complex():
-            u_z, _ = estimate_z_phase_transport(
-                w0, w1, spacing_xy,
-                noise_floor=GAUGE_NOISE_FLOOR, sigma_mm=GAUGE_SIGMA_MM,
-            )
-            r_mid = u_z[..., None] * w1 - w0
-        else:
-            r_mid = w1 - w0
-        raw_uz, _ = estimate_z_phase_transport(
-            y0, y1, spacing_xy,
-            noise_floor=GAUGE_NOISE_FLOOR, sigma_mm=GAUGE_SIGMA_MM,
+        w0_sym, w1_sym, _ = _symmetric_half_angle_frame(w0, w1, spacing_xy)
+        r_mid = w1_sym - w0_sym
+        raw_w0_sym, raw_w1_sym, _ = _symmetric_half_angle_frame(
+            y0, y1, spacing_xy
         )
-        raw_r = (raw_uz[..., None] * y1 - y0) if y0.is_complex() else (y1 - y0)
+        raw_r = raw_w1_sym - raw_w0_sym
         raw_diff_energy = float(0.5 * (raw_r.abs() ** 2).mean().item())
         residual_energy = float(0.5 * (r_mid.abs() ** 2).mean().item())
         if objective == "metamorphosis":
@@ -764,7 +792,7 @@ def fit_pair_metamorphosis(
     lr: float = 0.4,
     device: str | torch.device = "cpu",
 ) -> dict:
-    """Fit gauge-covariant VarPro image metamorphosis between two slices."""
+    """Fit half-angle reversal-symmetric VarPro image metamorphosis between two slices."""
     return _pair_result(
         x0, x1, spacing_xy, dz_mm,
         objective="metamorphosis", lam_v=lam_v, lam_q=lam_q, mu_q=mu_q,
@@ -783,33 +811,29 @@ def _synthesize_pair_at_alpha(
     u_1 = integrate_svf_mm(v_mm, 1.0 - alpha, spacing_xy)
     w0 = warp_2dt_mm(x0, u_0, spacing_xy)
     w1 = warp_2dt_mm(x1, u_1, spacing_xy)
-    is_complex = x0.is_complex()
-    if is_complex:
-        u_z, theta_eff = estimate_z_phase_transport(
-            w0, w1, spacing_xy,
-            noise_floor=GAUGE_NOISE_FLOOR, sigma_mm=GAUGE_SIGMA_MM,
+    w0_sym, w1_sym, theta_eff = _symmetric_half_angle_frame(
+        w0, w1, spacing_xy
+    )
+    mid = 0.5 * (w0_sym + w1_sym)
+    d_comov = w1_sym - w0_sym
+    mode = pair_result["mode"]
+    if mode == "svf":
+        x_sym = mid + (alpha - 0.5) * d_comov
+    elif mode == "metamorphosis":
+        q_comov = _apply_meta_filter(
+            d_comov, spacing_xy, pair_result["lam_q"], pair_result["mu_q"]
+        )
+        g_alpha = 1.0 - 2.0 * alpha * (1.0 - alpha)
+        x_sym = mid + (alpha - 0.5) * (
+            q_comov + g_alpha * (d_comov - q_comov)
         )
     else:
-        u_z = torch.ones((x0.shape[0], x0.shape[1]), dtype=x0.dtype, device=x0.device)
-        theta_eff = torch.zeros(
-            (x0.shape[0], x0.shape[1]), dtype=x0.dtype, device=x0.device
-        )
-    if pair_result["mode"] == "svf":
-        if is_complex:
-            base = (1.0 - alpha) * w0 + alpha * (u_z[..., None] * w1)
-            return _phase_exp(alpha, theta_eff)[..., None] * base
-        return (1.0 - alpha) * w0 + alpha * w1
-
-    d_comov = (u_z[..., None] * w1 - w0) if is_complex else (w1 - w0)
-    q_comov = _apply_meta_filter(
-        d_comov, spacing_xy, pair_result["lam_q"], pair_result["mu_q"]
-    )
-    x_blend = w0 + alpha * (
-        q_comov + (1.0 - 2.0 * alpha * (1.0 - alpha)) * (d_comov - q_comov)
-    )
-    if is_complex:
-        return _phase_exp(alpha, theta_eff)[..., None] * x_blend
-    return x_blend
+        raise ValueError(f"Unknown pair mode: {mode!r}")
+    if x0.is_complex():
+        angle = (0.5 - alpha) * theta_eff
+        phase_out = torch.complex(torch.cos(angle), torch.sin(angle))
+        return phase_out[..., None] * x_sym
+    return x_sym
 
 
 # ---------------------------------------------------------------------------
@@ -956,6 +980,7 @@ def synthesize_volume_4d(
         "gauge_linear_z",
         "gauge_cubic_z",
         "svf_magnitude",
+        "metamorphosis_magnitude",
         "gauge_svf_4d",
         "gauge_metamorphosis_4d",
     )
@@ -972,14 +997,18 @@ def synthesize_volume_4d(
     if D < 2 and method.startswith("gauge_"):
         raise ValueError("At least two observed slices are required for gauge methods")
 
-    if method == "svf_magnitude":
+    if method in ("svf_magnitude", "metamorphosis_magnitude"):
         mag = np.abs(vol).astype(np.float32)
+        target = (
+            "gauge_svf_4d" if method == "svf_magnitude"
+            else "gauge_metamorphosis_4d"
+        )
         return synthesize_volume_4d(
             mag,
             z_o,
             z_q,
             spacing_xy,
-            method="gauge_svf_4d",
+            method=target,
             align_stack=align_stack,
             lam_v=lam_v,
             lam_q=lam_q,

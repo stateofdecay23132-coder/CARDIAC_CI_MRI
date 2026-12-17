@@ -487,3 +487,267 @@ def test_joint_st_four_quadrants_and_identical_coordinate_check():
                 assert math.isfinite(float(value)), (name, quad, key)
         assert "delta_vs_spatial_on_zhid_thid" in entry
         assert math.isfinite(float(entry["delta_vs_spatial_on_zhid_thid"]))
+
+
+def test_metamorphosis_and_svf_reversal_invariance():
+    import torch
+    from inr4d.recon import metamorphosis4d as m4
+
+    H = W = 16
+    spacing = (1.5, 1.5)
+    x0_real = np.zeros((H, W, 1), dtype=np.float32)
+    x1_real = np.ones((H, W, 1), dtype=np.float32)
+    yy, xx = np.meshgrid(np.arange(H), np.arange(W), indexing="ij")
+    phase = (0.35 * yy + 0.25 * xx).astype(np.float32)
+    x0_c = np.zeros((H, W, 1), dtype=np.complex64)
+    x1_c = np.exp(1j * phase).astype(np.complex64)[..., None]
+
+    zero_v = torch.zeros((2, H, W), dtype=torch.float32)
+    for mode in ("svf", "metamorphosis"):
+        for x0, x1 in ((x0_real, x1_real), (x0_c, x1_c)):
+            t0 = torch.as_tensor(x0)
+            t1 = torch.as_tensor(x1)
+            pair = {
+                "v_mm": zero_v,
+                "spacing_xy": spacing,
+                "mode": mode,
+                "lam_q": 1.0,
+                "mu_q": 2.0,
+            }
+            for alpha in (0.0, 0.25, 0.5, 0.75, 1.0):
+                sf = m4._synthesize_pair_at_alpha(pair, t0, t1, alpha)
+                sr = m4._synthesize_pair_at_alpha(pair, t1, t0, 1.0 - alpha)
+                diff = float((sf - sr).abs().max().item())
+                assert diff < 1e-4, (mode, alpha, diff)
+                if alpha == 0.5:
+                    assert abs(float(sf.abs().mean().item()) - 0.5) < 1e-4
+                    assert abs(float(sr.abs().mean().item()) - 0.5) < 1e-4
+
+    for fit in (fit_pair_svf, fit_pair_metamorphosis):
+        for x0, x1 in ((x0_real, x1_real), (x0_c, x1_c)):
+            t0 = torch.as_tensor(x0)
+            t1 = torch.as_tensor(x1)
+            res_f = fit(x0, x1, spacing, 10.0, steps=(4, 4), device="cpu")
+            res_r = fit(x1, x0, spacing, 10.0, steps=(4, 4), device="cpu")
+            for alpha in (0.0, 0.25, 0.5, 0.75, 1.0):
+                sf = m4._synthesize_pair_at_alpha(res_f, t0, t1, alpha)
+                sr = m4._synthesize_pair_at_alpha(res_r, t1, t0, 1.0 - alpha)
+                diff = float((sf - sr).abs().max().item())
+                assert diff < 1e-4, (fit.__name__, alpha, diff)
+
+    H = W = 24
+    x0 = _annulus(H, W, 8.0, 11.0)
+    x1 = _annulus(H, W, 6.0, 10.0)
+    vol = np.stack([x0, x1], axis=2)
+    vol_rev = np.stack([x1, x0], axis=2)
+    z_obs = np.array([0.0, 10.0])
+    for method in ("gauge_svf_4d", "gauge_metamorphosis_4d"):
+        for alpha in (0.25, 0.5, 0.75):
+            fwd = synthesize_volume_4d(
+                vol, z_obs, np.array([alpha * 10.0]), (1.5, 1.5),
+                method=method, steps=(8, 8), device="cpu",
+            )["synthesized"]
+            rev = synthesize_volume_4d(
+                vol_rev, z_obs, np.array([(1.0 - alpha) * 10.0]),
+                (1.5, 1.5), method=method, steps=(8, 8), device="cpu",
+            )["synthesized"]
+            assert float(np.max(np.abs(fwd - rev))) < 1e-4, (
+                method, alpha, float(np.max(np.abs(fwd - rev)))
+            )
+
+
+def test_spatial_split_keeps_both_boundaries_and_no_nearest_copy():
+    from scripts import run_phase4a_4a3 as runner
+
+    for D in (3, 4, 5, 6, 9, 10):
+        z_obs, z_hid = runner._spatial_split(D)
+        assert z_obs[0] == 0
+        assert z_obs[-1] == D - 1
+        assert set(z_obs.tolist()) | set(z_hid.tolist()) == set(range(D))
+        assert set(z_obs.tolist()) & set(z_hid.tolist()) == set()
+        assert np.all((z_hid > 0) & (z_hid < D - 1))
+        assert np.all((z_hid - 1) % 2 == 0)
+        if z_hid.size >= 2:
+            assert np.all(np.diff(z_hid) == 2)
+
+    obs = np.zeros((4, 4, 3, 1), dtype=np.float32)
+    hid = np.zeros((4, 4, 1, 1), dtype=np.float32)
+    with pytest.raises(ValueError, match="Incomplete or overlapping slice partition"):
+        runner._assemble_full_volume(
+            obs, np.array([0, 2, 4]), hid, np.array([1]), D=5
+        )
+
+
+def test_hidden_slice_hd95_uses_actual_physical_spacing():
+    from scripts import run_phase4a_4a3 as runner
+
+    D = 6
+    gt_ed = np.zeros((6, 6, D), dtype=np.int16)
+    gt_es = np.zeros((6, 6, D), dtype=np.int16)
+    gt_ed[1:4, 1:4, 1] = 1
+    gt_es[1:4, 1:4, 1] = 1
+    pred = np.zeros((6, 6, D, 2), dtype=np.int16)
+    pred[1:4, 1:4, 3, 0] = 1
+    pred[1:4, 1:4, 3, 1] = 1
+    scores = runner._geometry_scores(
+        pred, gt_ed, gt_es, 0, 1, (2.0, 3.0, 10.0),
+        slice_idx=np.array([1, 3], dtype=int),
+    )
+    assert float(scores["rv"]["hd95"]) == pytest.approx(20.0, abs=1e-6)
+
+
+def test_ssim_data_range_independent_of_prediction_outliers(monkeypatch):
+    from scripts import run_phase4a_4a3 as runner
+
+    calls = []
+
+    def fake_ssim(b, a, data_range=None, win_size=None):
+        calls.append(float(data_range))
+        return 0.0
+
+    monkeypatch.setattr(runner, "ssim_fn", fake_ssim)
+    gt = np.zeros((8, 8, 1), dtype=np.float64)
+    gt[:4, :4, 0] = 5.0
+    gt[4:, :, 0] = 10.0
+    pred = gt.copy()
+    pred[7, 7, 0] = 1e6
+    runner._metrics_dict(pred, gt, (0, 4, 0, 4))
+    assert calls
+    assert all(abs(dr - 1.0) < 1e-9 for dr in calls)
+
+
+def test_missing_segmentation_not_silently_dropped_in_hd95():
+    from scripts import run_phase4a_4a3 as runner
+
+    H = W = D = 8
+    gt_ed = np.zeros((H, W, D), dtype=np.int16)
+    gt_es = np.zeros((H, W, D), dtype=np.int16)
+    gt_ed[1:3, 1:3, 3] = 1
+    gt_ed[3:5, 1:3, 3] = 2
+    gt_ed[1:3, 3:5, 3] = 3
+    gt_es[:] = gt_ed
+    pred = np.zeros((H, W, D, 2), dtype=np.int16)
+    pred[..., 0] = gt_ed
+    ctx = runner._make_clinical_ctx(
+        None, "cpu", (1.0, 1.0, 5.0), {}, gt_ed, gt_es, 0, 1
+    )
+    clinical = runner._clinical_eval_from_pred(
+        pred, ctx, np.array([3], dtype=int)
+    )
+    assert math.isnan(float(clinical["rv_hd95_mm"]))
+    assert float(clinical["missing_seg_frac"]) > 0.0
+    assert int(clinical["missing_seg_count"]) > 0
+
+
+def test_phase_transport_global_equivariance_and_spatial_ramp_characterization():
+    H = W = 24
+    yy, xx = np.meshgrid(np.arange(H), np.arange(W), indexing="ij")
+    m0 = np.exp(
+        -((yy - 11.5) ** 2 + (xx - 11.5) ** 2) / (2.0 * 4.0 ** 2)
+    ).astype(np.float32)
+    m1 = np.exp(
+        -((yy - 12.5) ** 2 + (xx - 11.0) ** 2) / (2.0 * 4.0 ** 2)
+    ).astype(np.float32)
+    x0 = (m0 * np.exp(1j * (0.15 * yy + 0.05 * xx))).astype(np.complex64)
+    x1 = (m1 * np.exp(1j * (0.12 * yy + 0.08 * xx))).astype(np.complex64)
+    vol = np.stack([x0[..., None], x1[..., None]], axis=2)
+    vol_shift = vol.copy()
+    vol_shift[:, :, 1, :] = vol_shift[:, :, 1, :] * np.exp(1j * 1.2)
+    z = np.array([0.0, 10.0])
+    zq = np.array([5.0])
+    for method in ("gauge_svf_4d", "gauge_metamorphosis_4d"):
+        ref = synthesize_volume_4d(
+            vol, z, zq, (1.5, 1.5), method=method, steps=(4, 4),
+            device="cpu",
+        )["synthesized"]
+        got = synthesize_volume_4d(
+            vol_shift, z, zq, (1.5, 1.5), method=method, steps=(4, 4),
+            device="cpu",
+        )["synthesized"]
+        diff = float(np.max(np.abs(np.abs(got) - np.abs(ref))))
+        assert diff < 1e-3, (method, diff)
+
+    m = m0.astype(np.float32)[..., None]
+    vol_mag = np.stack(
+        [
+            ((m if d % 2 == 0 else -m) + 0.0j).astype(np.complex64)
+            for d in range(4)
+        ],
+        axis=2,
+    )
+    z4 = np.arange(4, dtype=np.float64) * 10.0
+    zq4 = np.array([5.0, 15.0, 25.0])
+    res = synthesize_volume_4d(
+        vol_mag, z4, zq4, (1.5, 1.5), method="metamorphosis_magnitude",
+        steps=(4, 4), device="cpu",
+    )
+    synth = res["synthesized"]
+    assert np.isfinite(synth).all()
+    assert float(np.mean(np.abs(synth))) > 0.95 * float(np.mean(m))
+
+
+def test_resume_checkpoint_rejects_sha_mismatch_and_acdc_train_overlap_guard(
+    tmp_path,
+):
+    import argparse
+    import json
+    from scripts import run_phase4a_4a3 as runner
+
+    acdc_dir = tmp_path / "acdc"
+    (acdc_dir / "patient015").mkdir(parents=True)
+    out_dir = tmp_path / "out"
+    out_dir.mkdir(parents=True)
+    current_sha = runner._current_git_sha()
+    wrong_sha = "0" * 40 if current_sha != "0" * 40 else "f" * 40
+    ckpt = {
+        "stage": "4A.3",
+        "provenance": {
+            "git_sha": wrong_sha,
+            "dataset": "acdc",
+            "modes": ["magnitude"],
+            "holdouts": ["spatial_only"],
+            "steps": [2, 2],
+            "clinical": False,
+            "include_aligned": False,
+            "patients": ["patient015"],
+        },
+        "by_patient": {},
+        "records": [],
+    }
+    (out_dir / "phase4a_4a3_ckpt.json").write_text(
+        json.dumps(ckpt), encoding="utf-8"
+    )
+
+    def _args(**overrides):
+        base = dict(
+            acdc_dir=acdc_dir,
+            dataset="acdc",
+            mnms_root=None,
+            per_vendor=20,
+            clinical=False,
+            nnunet_cache=tmp_path / "nnunet",
+            resume=True,
+            allow_sha_mismatch=False,
+            allow_acdc_train_overlap=False,
+            include_aligned=False,
+            patients="patient015",
+            out_dir=out_dir,
+            modes="magnitude",
+            holdouts="spatial_only",
+            device="cpu",
+            steps="2,2",
+        )
+        base.update(overrides)
+        return argparse.Namespace(**base)
+
+    with pytest.raises(ValueError, match="provenance/SHA mismatch"):
+        runner.run(_args())
+
+    with pytest.raises(ValueError, match="overlap with nnU-Net Task027_ACDC training folds"):
+        runner.run(
+            _args(
+                clinical=True,
+                resume=False,
+                out_dir=tmp_path / "out_overlap",
+            )
+        )

@@ -18,6 +18,7 @@ from inr4d.recon.harmonic_ext import harmonic_pnp_hqs, harmonic_sense_ext
 from inr4d.recon.harmonic_sense import harmonic_sense
 from inr4d.recon.multicoil import ifft2c_torch, make_vista_kt_mask
 from inr4d.recon.phase4a_temporal import (
+    is_uniform_periodic_grid,
     split_leave50_temporal,
     synthesize_cubic_periodic,
     synthesize_fourier_ls,
@@ -222,12 +223,16 @@ def evaluate_4a2(sl, regime, accel, dev):
     if not np.isfinite(x_obs).all():
         raise FloatingPointError("Nonfinite observed-phase reconstruction")
 
+    uniform = is_uniform_periodic_grid(tau_obs)
     synthesized = {
         "linear_periodic": synthesize_linear_periodic(x_obs, tau_obs, tau_hid),
         "cubic_periodic": synthesize_cubic_periodic(x_obs, tau_obs, tau_hid),
-        "fourier_sym_nyquist": synthesize_fourier_sym_nyquist(x_obs, tau_hid),
         "fourier_ls": synthesize_fourier_ls(x_obs, tau_obs, tau_hid, reg_lambda=0.0),
     }
+    if uniform:
+        synthesized["fourier_sym_nyquist"] = synthesize_fourier_sym_nyquist(
+            x_obs, tau_hid, tau_obs=tau_obs
+        )
     k_hid_w = whiten_with(w_mat, k_hid)
     imgs_hid = (
         ifft2c_torch(
@@ -264,6 +269,8 @@ def evaluate_4a2(sl, regime, accel, dev):
         "roi": list(map(int, roi)),
         "methods": methods,
     }
+    if not uniform:
+        row["fourier_sym_nyquist_skipped"] = "non_uniform_odd_T"
     return _check_finite_metrics(row)
 
 
