@@ -23,6 +23,7 @@
         "noise_var": 1.0,
         "n_obs": 8,
         "n_hid": 7,
+        "uniform_periodic_grid": false,
         "roi": [
           31,
           67,
@@ -60,6 +61,7 @@
         "noise_var": 1.0,
         "n_obs": 8,
         "n_hid": 7,
+        "uniform_periodic_grid": false,
         "roi": [
           31,
           67,
@@ -97,6 +99,7 @@
         "noise_var": 1.0,
         "n_obs": 8,
         "n_hid": 7,
+        "uniform_periodic_grid": false,
         "roi": [
           31,
           67,
@@ -134,6 +137,7 @@
         "noise_var": 1.0,
         "n_obs": 11,
         "n_hid": 11,
+        "uniform_periodic_grid": true,
         "roi": [
           62,
           112,
@@ -176,6 +180,7 @@
         "noise_var": 1.0,
         "n_obs": 11,
         "n_hid": 11,
+        "uniform_periodic_grid": true,
         "roi": [
           62,
           112,
@@ -218,6 +223,7 @@
         "noise_var": 1.0,
         "n_obs": 11,
         "n_hid": 11,
+        "uniform_periodic_grid": true,
         "roi": [
           62,
           112,
@@ -260,6 +266,7 @@
         "noise_var": 1.0,
         "n_obs": 8,
         "n_hid": 8,
+        "uniform_periodic_grid": true,
         "roi": [
           64,
           114,
@@ -302,6 +309,7 @@
         "noise_var": 1.0,
         "n_obs": 8,
         "n_hid": 8,
+        "uniform_periodic_grid": true,
         "roi": [
           65,
           115,
@@ -344,6 +352,7 @@
         "noise_var": 1.0,
         "n_obs": 8,
         "n_hid": 8,
+        "uniform_periodic_grid": true,
         "roi": [
           64,
           114,
@@ -387,25 +396,29 @@
           "sense_psnr_roi": 34.881154224911235,
           "complex_psnr_roi": 32.69991181676745,
           "rss_psnr_roi": 32.022959762588535,
-          "hfen_roi": 0.20993735592285853
+          "hfen_roi": 0.20993735592285853,
+          "n_scans": 3
         },
         "cubic_periodic": {
           "sense_psnr_roi": 34.79089212870695,
           "complex_psnr_roi": 32.45627152582807,
           "rss_psnr_roi": 32.07015868506404,
-          "hfen_roi": 0.20911595850136153
+          "hfen_roi": 0.20911595850136153,
+          "n_scans": 3
         },
         "fourier_ls": {
           "sense_psnr_roi": 33.9221876317313,
           "complex_psnr_roi": 31.55585215492391,
           "rss_psnr_roi": 31.686280189197372,
-          "hfen_roi": 0.23147773619493903
+          "hfen_roi": 0.23147773619493903,
+          "n_scans": 3
         },
         "fourier_sym_nyquist": {
           "sense_psnr_roi": 33.86047317118006,
           "complex_psnr_roi": 31.781409749899094,
           "rss_psnr_roi": 31.4954147986436,
-          "hfen_roi": 0.25077476044739316
+          "hfen_roi": 0.25077476044739316,
+          "n_scans": 2
         }
       },
       "R4x_vista": {
@@ -413,25 +426,29 @@
           "sense_psnr_roi": 33.00924080765551,
           "complex_psnr_roi": 31.00710424035762,
           "rss_psnr_roi": 30.75395883968775,
-          "hfen_roi": 0.23661944263405113
+          "hfen_roi": 0.23661944263405113,
+          "n_scans": 3
         },
         "cubic_periodic": {
           "sense_psnr_roi": 33.27600193170252,
           "complex_psnr_roi": 31.129514427501956,
           "rss_psnr_roi": 30.90614091285903,
-          "hfen_roi": 0.2278745425897862
+          "hfen_roi": 0.2278745425897862,
+          "n_scans": 3
         },
         "fourier_ls": {
           "sense_psnr_roi": 33.150352422032135,
           "complex_psnr_roi": 30.924260403797007,
           "rss_psnr_roi": 30.8167135413559,
-          "hfen_roi": 0.2369718580777427
+          "hfen_roi": 0.2369718580777427,
+          "n_scans": 3
         },
         "fourier_sym_nyquist": {
           "sense_psnr_roi": 32.760448971457635,
           "complex_psnr_roi": 30.688167085010846,
           "rss_psnr_roi": 30.441037204715002,
-          "hfen_roi": 0.2653262901615092
+          "hfen_roi": 0.2653262901615092,
+          "n_scans": 2
         }
       },
       "R8x_vista": {
@@ -439,25 +456,121 @@
           "sense_psnr_roi": 30.761146008315006,
           "complex_psnr_roi": 28.623724073632875,
           "rss_psnr_roi": 29.61932521530879,
-          "hfen_roi": 0.32377104228137893
+          "hfen_roi": 0.32377104228137893,
+          "n_scans": 3
         },
         "cubic_periodic": {
           "sense_psnr_roi": 30.85846889502494,
           "complex_psnr_roi": 28.62113084217638,
           "rss_psnr_roi": 29.69275345502103,
-          "hfen_roi": 0.31893900214797294
+          "hfen_roi": 0.31893900214797294,
+          "n_scans": 3
         },
         "fourier_ls": {
           "sense_psnr_roi": 30.81205030583706,
           "complex_psnr_roi": 28.541039277065153,
           "rss_psnr_roi": 29.657023241370165,
-          "hfen_roi": 0.3215329050080424
+          "hfen_roi": 0.3215329050080424,
+          "n_scans": 3
         },
         "fourier_sym_nyquist": {
           "sense_psnr_roi": 30.474272723524447,
           "complex_psnr_roi": 28.210282248784402,
           "rss_psnr_roi": 29.1950779522277,
-          "hfen_roi": 0.3567665916510845
+          "hfen_roi": 0.3567665916510845,
+          "n_scans": 2
+        }
+      }
+    },
+    "summary_matched_uniform": {
+      "R1x": {
+        "linear_periodic": {
+          "sense_psnr_roi": 34.37994918659476,
+          "complex_psnr_roi": 32.359588349974736,
+          "rss_psnr_roi": 31.583873016490607,
+          "hfen_roi": 0.24283554832415433,
+          "n_scans": 2
+        },
+        "cubic_periodic": {
+          "sense_psnr_roi": 34.40171810800199,
+          "complex_psnr_roi": 32.28165256039679,
+          "rss_psnr_roi": 31.712676878767766,
+          "hfen_roi": 0.23830988697928407,
+          "n_scans": 2
+        },
+        "fourier_ls": {
+          "sense_psnr_roi": 33.86047317118006,
+          "complex_psnr_roi": 31.781409749899094,
+          "rss_psnr_roi": 31.4954147986436,
+          "hfen_roi": 0.25077476044739316,
+          "n_scans": 2
+        },
+        "fourier_sym_nyquist": {
+          "sense_psnr_roi": 33.86047317118006,
+          "complex_psnr_roi": 31.781409749899094,
+          "rss_psnr_roi": 31.4954147986436,
+          "hfen_roi": 0.25077476044739316,
+          "n_scans": 2
+        }
+      },
+      "R4x_vista": {
+        "linear_periodic": {
+          "sense_psnr_roi": 32.648181400021365,
+          "complex_psnr_roi": 30.720679309138518,
+          "rss_psnr_roi": 30.393073955571204,
+          "hfen_roi": 0.26638137384957566,
+          "n_scans": 2
+        },
+        "cubic_periodic": {
+          "sense_psnr_roi": 32.912712257930956,
+          "complex_psnr_roi": 30.85563555667515,
+          "rss_psnr_roi": 30.557528457877442,
+          "hfen_roi": 0.2574685060418828,
+          "n_scans": 2
+        },
+        "fourier_ls": {
+          "sense_psnr_roi": 32.760448971457635,
+          "complex_psnr_roi": 30.688167085010846,
+          "rss_psnr_roi": 30.441037204715002,
+          "hfen_roi": 0.2653262901615092,
+          "n_scans": 2
+        },
+        "fourier_sym_nyquist": {
+          "sense_psnr_roi": 32.760448971457635,
+          "complex_psnr_roi": 30.688167085010846,
+          "rss_psnr_roi": 30.441037204715002,
+          "hfen_roi": 0.2653262901615092,
+          "n_scans": 2
+        }
+      },
+      "R8x_vista": {
+        "linear_periodic": {
+          "sense_psnr_roi": 30.453669179259816,
+          "complex_psnr_roi": 28.31419891853315,
+          "rss_psnr_roi": 29.181188587366933,
+          "hfen_roi": 0.3576307792906869,
+          "n_scans": 2
+        },
+        "cubic_periodic": {
+          "sense_psnr_roi": 30.538009046990815,
+          "complex_psnr_roi": 28.289302655854325,
+          "rss_psnr_roi": 29.247345226873183,
+          "hfen_roi": 0.3534969172801904,
+          "n_scans": 2
+        },
+        "fourier_ls": {
+          "sense_psnr_roi": 30.474272723524447,
+          "complex_psnr_roi": 28.210282248784402,
+          "rss_psnr_roi": 29.1950779522277,
+          "hfen_roi": 0.3567665916510845,
+          "n_scans": 2
+        },
+        "fourier_sym_nyquist": {
+          "sense_psnr_roi": 30.474272723524447,
+          "complex_psnr_roi": 28.210282248784402,
+          "rss_psnr_roi": 29.1950779522277,
+          "hfen_roi": 0.3567665916510845,
+          "n_scans": 2
         }
       }
     }
