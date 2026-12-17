@@ -266,6 +266,7 @@ def evaluate_4a2(sl, regime, accel, dev):
         "noise_var": float(v),
         "n_obs": int(T_obs),
         "n_hid": int(tau_hid.size),
+        "uniform_periodic_grid": bool(uniform),
         "roi": list(map(int, roi)),
         "methods": methods,
     }
@@ -276,19 +277,23 @@ def evaluate_4a2(sl, regime, accel, dev):
 
 def _summarize(records):
     acc = {}
+    counts = {}
     for rec in records:
         reg = acc.setdefault(rec["regime"], {})
+        reg_counts = counts.setdefault(rec["regime"], {})
         for name, vals in rec["methods"].items():
             entry = reg.setdefault(name, {})
+            reg_counts[name] = reg_counts.get(name, 0) + 1
             for key, value in vals.items():
                 entry.setdefault(key, []).append(float(value))
-    return {
-        reg: {
-            name: {key: float(np.mean(values)) for key, values in vals.items()}
-            for name, vals in methods.items()
-        }
-        for reg, methods in acc.items()
-    }
+    out = {}
+    for reg, methods in acc.items():
+        out[reg] = {}
+        for name, vals in methods.items():
+            row = {key: float(np.mean(values)) for key, values in vals.items()}
+            row["n_scans"] = int(counts[reg][name])
+            out[reg][name] = row
+    return out
 
 
 def _markdown(payload):
@@ -315,23 +320,37 @@ def _markdown(payload):
         lines.append("")
     if "stage_4a2" in payload:
         s2 = payload["stage_4a2"]
+
+        def _append_4a2_table(summary_block):
+            lines.extend([
+                "| Regime | Method | n_scans | sense_psnr_roi | "
+                "complex_psnr_roi | rss_psnr_roi | hfen_roi |",
+                "|---|---|---:|---:|---:|---:|---:|",
+            ])
+            for reg in s2["regimes"]:
+                for name in s2["methods"]:
+                    m = summary_block.get(reg, {}).get(name)
+                    if m is None:
+                        continue
+                    lines.append(
+                        f"| {reg} | {name} | {int(m.get('n_scans', 0))} | "
+                        f"{m['sense_psnr_roi']:.4f} | "
+                        f"{m['complex_psnr_roi']:.4f} | "
+                        f"{m['rss_psnr_roi']:.4f} | "
+                        f"{m['hfen_roi']:.4f} |"
+                    )
+            lines.append("")
+
         lines += [
             "## Stage 4A.2 — Leave-50%-Phases-Out continuous synthesis (mean over scans)",
             "",
-            "| Regime | Method | sense_psnr_roi | complex_psnr_roi | rss_psnr_roi | hfen_roi |",
-            "|---|---|---:|---:|---:|---:|",
         ]
-        for reg in s2["regimes"]:
-            for name in s2["methods"]:
-                m = s2["summary"].get(reg, {}).get(name)
-                if m is None:
-                    continue
-                lines.append(
-                    f"| {reg} | {name} | {m['sense_psnr_roi']:.4f} | "
-                    f"{m['complex_psnr_roi']:.4f} | {m['rss_psnr_roi']:.4f} | "
-                    f"{m['hfen_roi']:.4f} |"
-                )
-        lines.append("")
+        _append_4a2_table(s2["summary"])
+        lines += [
+            "### Matched uniform-grid cohort (even T)",
+            "",
+        ]
+        _append_4a2_table(s2.get("summary_matched_uniform", {}))
     return "\n".join(lines) + "\n"
 
 
@@ -383,6 +402,12 @@ def run(args):
             ],
             "records": rec4a2,
             "summary": _summarize(rec4a2),
+            "summary_matched_uniform": _summarize([
+                rec for rec in rec4a2
+                if rec.get("uniform_periodic_grid") is True
+                and "fourier_sym_nyquist" in rec.get("methods", {})
+                and "fourier_sym_nyquist_skipped" not in rec
+            ]),
         }
     _atomic_write_json(str(out / "phase4a_12_dev.json"), payload)
     (out / "PHASE4A_12_DEV_REPORT.md").write_text(

@@ -751,3 +751,232 @@ def test_resume_checkpoint_rejects_sha_mismatch_and_acdc_train_overlap_guard(
                 out_dir=tmp_path / "out_overlap",
             )
         )
+
+
+def test_paired_stats_lower_is_better_wins_direction():
+    from scripts import run_phase4a_4a3 as runner
+
+    first = [0.99, 0.98, 0.97]
+    second = [1.00, 1.00, 1.00]
+    low = runner._paired_stats(first, second, lower_is_better=True)
+    assert low["wins"] == 3
+    assert low["ties"] == 0
+    assert low["direction"] == "lower_is_better"
+    assert abs(float(low["mean_delta"]) - (-0.02)) < 1e-12
+
+    high = runner._paired_stats(first, second)
+    assert high["wins"] == 0
+    assert high["direction"] == "higher_is_better"
+
+
+def test_multicoil_spatial_and_joint_identical_on_intersection():
+    rng = np.random.default_rng(41)
+    H = W = 12
+    D, T = 5, 6
+    vol = (rng.random((H, W, D, T)) * 100.0 + 5.0).astype(np.float32)
+    z_obs = np.array([0, 2, 4], dtype=int)
+    z_hid = np.array([1, 3], dtype=int)
+    t_even = np.arange(0, T, 2)
+    t_hid = np.array([1, 3, 5], dtype=int)
+
+    def sim(v, t_obs):
+        calib_vol = v[:, :, z_obs, :][:, :, :, t_even]
+        return simulate_observed_slices_zero_leakage(
+            v[:, :, z_obs, :][:, :, :, t_obs],
+            z_obs,
+            accel=8.0,
+            snr_db=20.0,
+            n_coils=4,
+            coil_corr=0.30,
+            base_seed=1000,
+            device="cpu",
+            t_obs_idx=t_obs,
+            T_full=T,
+            calib_vol=calib_vol,
+        )
+
+    spatial = sim(vol, np.arange(T))
+    joint = sim(vol, t_even)
+
+    def check_intersection(a_sp, a_jo):
+        for sp_rec, jo_rec in zip(a_sp, a_jo):
+            assert sp_rec["z_idx"] == jo_rec["z_idx"]
+            assert sp_rec["sigma_w"] == jo_rec["sigma_w"]
+            assert float(
+                np.max(np.abs(sp_rec["smaps_gt"] - jo_rec["smaps_gt"]))
+            ) == 0.0
+            for j, t in enumerate(t_even):
+                assert np.array_equal(
+                    sp_rec["mask"][:, :, t], jo_rec["mask"][:, :, j]
+                )
+                diff_x = float(
+                    np.max(
+                        np.abs(
+                            sp_rec["x_gt"][:, :, t]
+                            - jo_rec["x_gt"][:, :, j]
+                        )
+                    )
+                )
+                diff_k = float(
+                    np.max(
+                        np.abs(
+                            sp_rec["k_under"][..., t]
+                            - jo_rec["k_under"][..., j]
+                        )
+                    )
+                )
+                assert diff_x == 0.0
+                assert diff_k == 0.0
+
+    check_intersection(spatial, joint)
+
+    mutated = vol.copy()
+    mutated[:, :, z_hid, :] += 1e6
+    mutated[:, :, :, t_hid] += 1e6
+    mut_spatial = sim(mutated, np.arange(T))
+    mut_joint = sim(mutated, t_even)
+    check_intersection(spatial, mut_joint)
+    check_intersection(mut_spatial, joint)
+    check_intersection(mut_spatial, mut_joint)
+
+
+def test_leave_2of3_slices_split_and_alpha_one_third_two_thirds():
+    from scripts import run_phase4a_4a3 as runner
+
+    for D in (4, 5, 6, 7, 9, 10):
+        z_obs, z_hid = runner._spatial_split_2of3(D)
+        assert z_obs[0] == 0
+        assert z_obs[-1] == D - 1
+        assert set(z_obs.tolist()) | set(z_hid.tolist()) == set(range(D))
+        assert set(z_obs.tolist()) & set(z_hid.tolist()) == set()
+    for D in (4, 5):
+        z_obs, z_hid = runner._spatial_split_2of3(D)
+        alphas = []
+        for z in z_hid:
+            lo = max(int(o) for o in z_obs if o < z)
+            hi = min(int(o) for o in z_obs if o > z)
+            alphas.append((int(z) - lo) / float(hi - lo))
+        assert np.allclose(sorted(alphas), [1.0 / 3.0, 2.0 / 3.0])
+
+    rng = np.random.default_rng(43)
+    vol = rng.random((16, 16, 5, 4)).astype(np.float32)
+    records = runner.evaluate_magnitude(
+        "patient015",
+        Path("."),
+        vol,
+        (1.5, 1.5, 10.0),
+        np.eye(4),
+        holdouts=["leave_2of3_slices"],
+        steps=(2, 2),
+        device="cpu",
+        roi=(0, 16, 0, 16),
+    )
+    assert len(records) == 1
+    rec = records[0]
+    assert rec["holdout"] == "leave_2of3_slices"
+    assert rec["methods"]
+    for key in (
+        "r_total",
+        "obs_slice_frac",
+        "obs_phase_frac",
+        "mean_kspace_r_eff",
+    ):
+        assert key in rec
+        assert math.isfinite(float(rec[key]))
+    assert rec["obs_slice_frac"] == pytest.approx(3.0 / 5.0)
+    assert rec["obs_phase_frac"] == pytest.approx(1.0)
+    assert rec["mean_kspace_r_eff"] == pytest.approx(1.0)
+    assert rec["r_total"] == pytest.approx(5.0 / 3.0)
+
+
+def test_complex_antipodal_reversal_invariance():
+    import torch
+    from inr4d.recon import metamorphosis4d as m4
+
+    H = W = 16
+    yy, xx = np.meshgrid(np.arange(H), np.arange(W), indexing="ij")
+    m = np.exp(
+        -((yy - 7.5) ** 2 + (xx - 7.5) ** 2) / (2.0 * 4.0 ** 2)
+    ).astype(np.float32)
+    x0 = m.astype(np.complex64)[..., None]
+    x1 = (-m).astype(np.complex64)[..., None]
+    t0 = torch.as_tensor(x0)
+    t1 = torch.as_tensor(x1)
+    zero_v = torch.zeros((2, H, W), dtype=torch.float32)
+    for mode in ("svf", "metamorphosis"):
+        pair = {
+            "v_mm": zero_v,
+            "spacing_xy": (1.5, 1.5),
+            "mode": mode,
+            "lam_q": 1.0,
+            "mu_q": 2.0,
+        }
+        for alpha in (0.0, 0.25, 0.5, 0.75, 1.0):
+            sf = m4._synthesize_pair_at_alpha(pair, t0, t1, alpha)
+            sr = m4._synthesize_pair_at_alpha(pair, t1, t0, 1.0 - alpha)
+            diff = float((sf.abs() - sr.abs()).abs().max().item())
+            assert diff < 1e-5, (mode, alpha, diff)
+            assert float(sf.abs().mean().item()) > 0.95 * float(m.mean())
+            assert float(sr.abs().mean().item()) > 0.95 * float(m.mean())
+
+
+def test_resume_checks_cohort_and_source_sha256(tmp_path):
+    import argparse
+    import json
+    from scripts import run_phase4a_4a3 as runner
+
+    acdc_dir = tmp_path / "acdc"
+    (acdc_dir / "patient015").mkdir(parents=True)
+    out_dir = tmp_path / "out"
+    out_dir.mkdir(parents=True)
+    signature = [["patient015", "Siemens", "Dijon", "acdc"]]
+    provenance = {
+        "git_sha": runner._current_git_sha(),
+        "source_sha256": runner.compute_source_sha256(),
+        "cohort_signature": signature,
+        "cohort_sha256": runner._cohort_sha256(signature),
+        "dataset": "acdc",
+        "modes": ["magnitude"],
+        "holdouts": ["spatial_only"],
+        "steps": [2, 2],
+        "clinical": False,
+        "include_aligned": False,
+        "patients": ["patient015"],
+    }
+
+    def _write_and_run(prov_override):
+        prov = dict(provenance)
+        prov.update(prov_override)
+        ckpt = {
+            "stage": "4A.3",
+            "provenance": prov,
+            "by_patient": {"patient015": []},
+            "records": [],
+        }
+        (out_dir / "phase4a_4a3_ckpt.json").write_text(
+            json.dumps(ckpt), encoding="utf-8"
+        )
+        args = argparse.Namespace(
+            acdc_dir=acdc_dir,
+            dataset="acdc",
+            mnms_root=None,
+            per_vendor=20,
+            clinical=False,
+            nnunet_cache=tmp_path / "nnunet",
+            resume=True,
+            allow_sha_mismatch=False,
+            allow_acdc_train_overlap=False,
+            include_aligned=False,
+            patients="patient015",
+            out_dir=out_dir,
+            modes="magnitude",
+            holdouts="spatial_only",
+            device="cpu",
+            steps="2,2",
+        )
+        return runner.run(args)
+
+    with pytest.raises(ValueError, match="provenance/SHA mismatch"):
+        _write_and_run({"cohort_sha256": "0" * 64})
+    with pytest.raises(ValueError, match="provenance/SHA mismatch"):
+        _write_and_run({"source_sha256": "0" * 64})

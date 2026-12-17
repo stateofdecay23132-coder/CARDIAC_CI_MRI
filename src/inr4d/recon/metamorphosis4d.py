@@ -23,11 +23,13 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 from scipy.interpolate import CubicSpline, make_interp_spline
+from scipy.ndimage import gaussian_filter
 from skimage.registration import phase_cross_correlation
 
 from inr4d.recon.multicoil import (
+    _build_coil_noise_cov,
+    fft2c_torch,
     make_vista_kt_mask,
-    simulate_realistic_multicoil,
 )
 
 SVF_STEPS = 6
@@ -1147,11 +1149,19 @@ def simulate_observed_slices_zero_leakage(
     coil_corr: float = 0.30,
     base_seed: int = 1000,
     device: str = "cpu",
+    t_obs_idx: np.ndarray | None = None,
+    T_full: int | None = None,
+    calib_vol: np.ndarray | None = None,
 ) -> list[dict]:
-    """Simulate multi-coil k-space using ONLY the observed slices/frames.
+    """Simulate multi-coil k-space using ONLY observed slices/frames/calibration.
 
-    Never receives or accesses hidden slices or hidden frames; any mutation of
-    hidden data in a full volume leaves every returned array bit-identical.
+    All slice-level physics (sensitivity maps, B0 phase, flow modes, coil noise
+    covariance) depends only on ``calib_vol`` and ``(z, base_seed)``. All
+    frame-level physics (pulsatile phase at ``tau = t / T_full``, drift, noise)
+    depends only on global physical ``(z, t, T_full)`` and a per-frame RNG.
+    Hidden slices and hidden frames therefore cannot leak into the intersection
+    of observed slices/frames, and spatial-only vs joint spatiotemporal
+    observations are bit-identical on their common intersection.
     """
     arr = np.asarray(vol_obs, dtype=np.float32)
     if arr.ndim != 4:
@@ -1160,41 +1170,169 @@ def simulate_observed_slices_zero_leakage(
     z_idx = np.asarray(z_obs_idx).astype(int).reshape(-1)
     if z_idx.size != D_obs:
         raise ValueError("z_obs_idx length must match axis 2 of vol_obs")
-    fg = arr > np.percentile(arr, 70)
-    if np.any(fg):
-        ref_sig_rms = float(np.sqrt(np.mean(arr[fg] ** 2)))
+    if t_obs_idx is None:
+        t_idx = np.arange(T_obs, dtype=int)
     else:
-        ref_sig_rms = float(np.sqrt(np.mean(arr ** 2)))
+        t_idx = np.asarray(t_obs_idx).astype(int).reshape(-1)
+        if t_idx.size != T_obs:
+            raise ValueError("t_obs_idx length must match axis 3 of vol_obs")
+    T_full_int = int(T_obs) if T_full is None else int(T_full)
+    if T_full_int <= 0:
+        raise ValueError("T_full must be positive")
+    if np.any(t_idx < 0) or np.any(t_idx >= T_full_int):
+        raise ValueError("t_obs_idx entries must lie in 0..T_full-1")
+    if calib_vol is None:
+        calib = arr
+    else:
+        calib = np.asarray(calib_vol, dtype=np.float32)
+        if calib.ndim != 4:
+            raise ValueError(
+                "calib_vol must have shape [H, W, D_obs, T_shared]"
+            )
+        if calib.shape[:3] != (H, W, D_obs):
+            raise ValueError(
+                "calib_vol spatial/slice shape must match vol_obs"
+            )
+        if calib.shape[3] < 1:
+            raise ValueError("calib_vol must contain at least one frame")
+    fg = calib > np.percentile(calib, 70)
+    if np.any(fg):
+        ref_sig_rms = float(np.sqrt(np.mean(calib[fg] ** 2)))
+    else:
+        ref_sig_rms = float(np.sqrt(np.mean(calib ** 2)))
+    sigma_w = ref_sig_rms * (10.0 ** (-float(snr_db) / 20.0))
+
+    yy, xx = np.meshgrid(
+        np.linspace(-1.0, 1.0, H),
+        np.linspace(-1.0, 1.0, W),
+        indexing="ij",
+    )
+    base_mask_full, _ = make_vista_kt_mask(
+        H, W, T_full_int, accel=float(accel), pe_axis=0
+    )
 
     out: list[dict] = []
     for i in range(D_obs):
         z = int(z_idx[i])
-        k_full, x_gt, smaps_gt, sigma_w = simulate_realistic_multicoil(
-            arr[:, :, i, :],
-            n_coils=n_coils,
-            snr_db=snr_db,
-            seed=int(base_seed) + 97 * z,
-            coil_corr=coil_corr,
-            ref_sig_rms=ref_sig_rms,
-            device=device,
+        calib_slice = calib[:, :, i, :]
+        slice_rng = np.random.default_rng(int(base_seed) + 97 * z)
+
+        # Deterministic slice-level spatial fields from calib_vol only.
+        c1, c2, c3, c4 = slice_rng.uniform(-1.8, 1.8, size=4)
+        phi_b0 = (
+            c1 * xx
+            + c2 * yy
+            + c3 * (xx ** 2 - yy ** 2)
+            + c4 * np.sin(1.5 * xx + 1.2 * yy)
         )
-        # Frozen make_vista_kt_mask has no seed parameter. Build the VISTA
-        # base mask and apply a deterministic per-slice temporal permutation
-        # seeded by z so each observed slice has an independent k-t pattern
-        # with identical per-frame line counts and exact acceleration.
-        base_mask, _ = make_vista_kt_mask(H, W, T_obs, accel=float(accel), pe_axis=0)
-        rng = np.random.default_rng(int(base_seed) + 131 * z)
-        perm = rng.permutation(T_obs)
-        mask = base_mask[:, :, perm].copy()
-        r_eff = float(1.0 / max(float(mask.mean()), 1e-12))
+        t_std = gaussian_filter(
+            np.std(calib_slice, axis=-1), sigma=max(H, W) * 0.03
+        )
+        p98 = max(float(np.percentile(t_std, 98)), 1e-6)
+        dyn_env = np.clip(t_std / p98, 0.0, 1.0).astype(np.float32)
+        cy_i, cx_i = np.unravel_index(
+            int(np.argmax(gaussian_filter(t_std, sigma=max(H, W) * 0.05))),
+            (H, W),
+        )
+        dy_c = (yy - yy[cy_i, cx_i]) * 4.5
+        dx_c = (xx - xx[cy_i, cx_i]) * 4.5
+        r2_c = dx_c ** 2 + dy_c ** 2
+        psi1, psi2, psi3 = slice_rng.uniform(0.0, 2.0 * np.pi, size=3)
+        m1 = dyn_env * np.exp(-0.5 * r2_c) * np.sin(2.4 * dx_c + 1.6 * dy_c)
+        m2 = dyn_env * np.exp(-0.35 * r2_c) * np.cos(1.8 * dx_c - 2.6 * dy_c)
+        m3 = dyn_env * (np.sin(4.2 * dx_c) * np.cos(4.2 * dy_c))
+
+        # Circular Biot-Savart-like coil array (identical to multicoil.py).
+        smaps = np.zeros((n_coils, H, W), dtype=np.complex64)
+        radius = 1.28
+        for c in range(n_coils):
+            ang = 2.0 * np.pi * c / float(n_coils) + slice_rng.uniform(
+                -0.08, 0.08
+            )
+            cx_p, cy_p = radius * math.cos(ang), radius * math.sin(ang)
+            dist2 = (xx - cx_p) ** 2 + (yy - cy_p) ** 2 + 0.22
+            amp = 1.0 / np.sqrt(dist2)
+            c_phase = np.arctan2(yy - cy_p, xx - cx_p) + 0.3 * slice_rng.normal()
+            smaps[c] = (amp * np.exp(1j * c_phase)).astype(np.complex64)
+        rss = np.sqrt(np.sum(np.abs(smaps) ** 2, axis=0, keepdims=True))
+        smaps = (smaps / np.maximum(rss, 1e-12)).astype(np.complex64)
+        if coil_corr > 1e-6 and n_coils > 1:
+            psi = _build_coil_noise_cov(
+                n_coils, coil_corr=coil_corr, rng=slice_rng
+            )
+            L = np.linalg.cholesky(psi.astype(np.complex128)).astype(
+                np.complex64
+            )
+        else:
+            L = None
+
+        # Per-frame exact physical phase at tau = global t / T_full.
+        x_gt_frames = np.empty((H, W, T_obs), dtype=np.complex64)
+        for j in range(T_obs):
+            t_global = int(t_idx[j])
+            tau = float(t_global) / float(T_full_int)
+            w_cyc = 2.0 * np.pi * tau
+            amp_f = 1.10
+            phi_flow = amp_f * (
+                0.55 * m1 * np.sin(w_cyc + psi1)
+                + 0.45 * m2 * np.cos(2.0 * w_cyc + psi2)
+                + 0.35 * m3 * np.sin(3.0 * w_cyc + psi3)
+            )
+            drift = tau - 0.5
+            phi_drift = 0.25 * (0.7 * xx - 0.5 * yy) * drift
+            phi = (phi_b0 + phi_flow + phi_drift).astype(np.float32)
+            mag_frame = arr[:, :, i, j]
+            x_gt_frames[:, :, j] = (
+                mag_frame * np.exp(1j * phi)
+            ).astype(np.complex64)
+
+        s_t = torch.as_tensor(
+            smaps, dtype=torch.complex64, device=torch.device(device)
+        )
+        x_t = torch.as_tensor(
+            x_gt_frames, dtype=torch.complex64, device=torch.device(device)
+        )
+        k_clean = fft2c_torch(
+            s_t.unsqueeze(-1) * x_t.unsqueeze(0), dims=(-3, -2)
+        ).detach().cpu().numpy()
+        k_full = k_clean.astype(np.complex64, copy=True)
+        for j in range(T_obs):
+            t_global = int(t_idx[j])
+            noise_rng = np.random.default_rng(
+                int(base_seed) + 100003 * z + 997 * t_global
+            )
+            z_iid = (
+                noise_rng.normal(0.0, 1.0, (n_coils, H, W)).astype(np.float32)
+                + 1j
+                * noise_rng.normal(0.0, 1.0, (n_coils, H, W)).astype(np.float32)
+            ) * np.float32(sigma_w / math.sqrt(2.0))
+            if L is not None:
+                noise = (L @ z_iid.reshape(n_coils, -1)).reshape(
+                    n_coils, H, W
+                )
+            else:
+                noise = z_iid
+            k_full[:, :, :, j] = (
+                k_clean[:, :, :, j] + noise.astype(np.complex64)
+            ).astype(np.complex64)
+
+        # Frozen make_vista_kt_mask has no seed argument: build the full-T
+        # deterministic VISTA mask, apply the per-slice z-seeded temporal
+        # permutation (preserving per-frame line counts / acceleration), and
+        # slice out the observed global frame indices.
+        perm_rng = np.random.default_rng(int(base_seed) + 131 * z)
+        perm = perm_rng.permutation(T_full_int)
+        mask_full = base_mask_full[:, :, perm]
+        mask = mask_full[:, :, t_idx].copy()
+        r_eff = float(mask.size / max(float(mask.sum()), 1.0))
         k_under = np.where(mask[None], k_full, 0).astype(np.complex64)
         out.append(
             {
                 "z_idx": z,
                 "k_under": k_under,
                 "mask": mask,
-                "x_gt": np.asarray(x_gt, dtype=np.complex64),
-                "smaps_gt": np.asarray(smaps_gt, dtype=np.complex64),
+                "x_gt": np.asarray(x_gt_frames, dtype=np.complex64),
+                "smaps_gt": np.asarray(smaps, dtype=np.complex64),
                 "sigma_w": float(sigma_w),
                 "r_eff": r_eff,
             }

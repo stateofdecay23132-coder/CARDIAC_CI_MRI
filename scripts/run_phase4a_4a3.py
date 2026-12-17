@@ -14,6 +14,7 @@ forbidden by hard assertion.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -102,6 +103,33 @@ def _current_git_sha() -> str:
         return "unknown"
     sha = res.stdout.strip()
     return sha if re.fullmatch(r"[0-9a-fA-F]{40}", sha) else "unknown"
+
+
+SOURCE_SHA_FILES = (
+    "src/inr4d/recon/metamorphosis4d.py",
+    "src/inr4d/recon/phase4a_temporal.py",
+    "src/inr4d/recon/harmonic_sense.py",
+    "src/inr4d/recon/multicoil.py",
+    "src/inr4d/recon/vamp.py",
+    "scripts/run_phase4a_4a3.py",
+)
+
+
+def compute_source_sha256() -> str:
+    digest = hashlib.sha256()
+    for rel_path in SOURCE_SHA_FILES:
+        path = ROOT / rel_path
+        if not path.exists():
+            raise FileNotFoundError(f"Missing provenance source file: {path}")
+        text = path.read_text(encoding="utf-8").replace("\r\n", "\n")
+        digest.update(text.encode("utf-8"))
+    return digest.hexdigest()
+
+
+def _cohort_sha256(signature) -> str:
+    rows = [[str(x) for x in row] for row in signature]
+    text = json.dumps(rows, ensure_ascii=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def _acdc_patient_number(patient: str) -> int | None:
@@ -658,6 +686,58 @@ CLINICAL_PAIR_METRICS = (
 )
 ALL_PAIR_METRICS = IMAGE_PAIR_METRICS + CLINICAL_PAIR_METRICS
 
+LOWER_IS_BETTER_METRICS = frozenset({
+    "hfen_full",
+    "hfen_roi",
+    "rv_hd95_mm",
+    "myo_hd95_mm",
+    "lv_hd95_mm",
+    "mean_hd95_mm",
+    "hidden_mean_hd95_mm",
+    "abs_lv_ef_err_auto_pp",
+    "abs_lv_ef_err_oracle_pp",
+    "abs_rv_ef_err_auto_pp",
+    "abs_rv_ef_err_oracle_pp",
+    "abs_lv_edv_err_ml",
+    "abs_lv_esv_err_ml",
+    "abs_rv_edv_err_ml",
+    "abs_rv_esv_err_ml",
+    "abs_myo_mass_ed_err_g",
+    "myo_mass_cv_pct",
+    "missing_seg_frac",
+})
+
+
+def _paired_stats(
+    first_vals, second_vals, *, lower_is_better: bool = False
+) -> dict:
+    a = np.asarray(first_vals, dtype=np.float64).reshape(-1)
+    b = np.asarray(second_vals, dtype=np.float64).reshape(-1)
+    if a.size != b.size:
+        raise ValueError("Paired metric arrays must have equal length")
+    finite = np.isfinite(a) & np.isfinite(b)
+    valid = a[finite] - b[finite]
+    if lower_is_better:
+        wins = int(np.sum(valid < -1e-12))
+    else:
+        wins = int(np.sum(valid > 1e-12))
+    ties = int(np.sum(np.abs(valid) <= 1e-12))
+    return {
+        "n": int(a.size),
+        "n_valid": int(valid.size),
+        "n_missing": int(a.size - valid.size),
+        "mean_delta": float(np.mean(valid)) if valid.size else float("nan"),
+        "median_delta": (
+            float(np.median(valid)) if valid.size else float("nan")
+        ),
+        "wins": wins,
+        "ties": ties,
+        "direction": (
+            "lower_is_better" if lower_is_better else "higher_is_better"
+        ),
+        "ci95": _bootstrap_ci(valid.tolist(), seed=0),
+    }
+
 
 def _paired_comparisons(records: list[dict]) -> dict:
     """Per-patient paired comparisons for pre-declared method pairs and metrics."""
@@ -688,7 +768,8 @@ def _paired_comparisons(records: list[dict]) -> dict:
         n_total = len(recs)
         for a, b in pairs:
             for metric in ALL_PAIR_METRICS:
-                deltas: list[float] = []
+                first_vals: list[float] = []
+                second_vals: list[float] = []
                 for rec in recs:
                     methods = rec.get("methods", {})
                     ma = methods.get(a)
@@ -701,22 +782,16 @@ def _paired_comparisons(records: list[dict]) -> dict:
                         continue
                     va, vb = float(va), float(vb)
                     if np.isfinite(va) and np.isfinite(vb):
-                        deltas.append(va - vb)
-                arr = np.asarray(deltas, dtype=np.float64)
-                mode_out.setdefault(metric, {})[f"{a} - {b}"] = {
-                    "n": int(n_total),
-                    "n_valid": int(arr.size),
-                    "n_missing": int(n_total - arr.size),
-                    "mean_delta": (
-                        float(np.mean(arr)) if arr.size else float("nan")
-                    ),
-                    "median_delta": (
-                        float(np.median(arr)) if arr.size else float("nan")
-                    ),
-                    "wins": int(np.sum(arr > 0.0)) if arr.size else 0,
-                    "ties": int(np.sum(arr == 0.0)) if arr.size else 0,
-                    "ci95": _bootstrap_ci(deltas, seed=0),
-                }
+                        first_vals.append(va)
+                        second_vals.append(vb)
+                stats = _paired_stats(
+                    first_vals,
+                    second_vals,
+                    lower_is_better=metric in LOWER_IS_BETTER_METRICS,
+                )
+                stats["n"] = int(n_total)
+                stats["n_missing"] = int(n_total - len(first_vals))
+                mode_out.setdefault(metric, {})[f"{a} - {b}"] = stats
     return out
 
 
@@ -735,6 +810,22 @@ def _spatial_split(D: int) -> tuple[np.ndarray, np.ndarray]:
         raise ValueError("Need at least two observed slices")
     if z_hid.size == 0:
         raise ValueError("No interior odd hidden slices")
+    return z_obs, z_hid
+
+
+def _spatial_split_2of3(D: int) -> tuple[np.ndarray, np.ndarray]:
+    D = int(D)
+    if D < 4:
+        raise ValueError("Need D >= 4 for leave_2of3_slices split")
+    z_obs = np.array(
+        sorted(set(range(0, D, 3)) | {0, D - 1}), dtype=int
+    )
+    obs_set = set(z_obs.tolist())
+    z_hid = np.array([d for d in range(D) if d not in obs_set], dtype=int)
+    if z_obs.size < 2:
+        raise ValueError("Need at least two observed slices")
+    if z_hid.size == 0:
+        raise ValueError("No hidden slices in leave_2of3_slices split")
     return z_obs, z_hid
 
 
@@ -818,6 +909,9 @@ def evaluate_magnitude(
     pathology: str = "-",
     include_aligned: bool = False,
     clinical_ctx: dict | None = None,
+    vendor: str = "Siemens",
+    centre: str = "Dijon",
+    dataset: str = "acdc",
 ) -> list[dict]:
     H, W, D, T = vol.shape
     sz = float(spacing[2])
@@ -827,12 +921,17 @@ def evaluate_magnitude(
     records = []
     for holdout in holdouts:
         row = {"patient": patient, "mode": "magnitude", "holdout": holdout,
-               "pathology": pathology, "roi": list(roi), "methods": {}}
+               "pathology": pathology, "vendor": vendor, "centre": centre,
+               "dataset": dataset, "roi": list(roi), "methods": {}}
+        obs_slice_frac = 1.0
+        obs_phase_frac = 1.0
+        mean_kspace_r_eff = 1.0
         if holdout == "temporal_only":
             t_obs_idx = np.arange(0, T, 2)
             t_hid_idx = np.arange(1, T, 2)
             if t_hid_idx.size == 0:
                 raise ValueError("Need at least one hidden odd frame")
+            obs_phase_frac = float(t_obs_idx.size / T)
             vol_obs_raw = vol[:, :, :, t_obs_idx]
             vol_obs, norm = _normalise_observed(vol_obs_raw, spacing, affine)
             tau_obs = t_obs_idx.astype(np.float64) / float(T)
@@ -855,9 +954,15 @@ def evaluate_magnitude(
                 row["methods"][name] = _metrics_dict(
                     np.real(s), gt_hid, roi
                 )
-        elif holdout == "spatial_only":
-            z_obs_idx, z_hid_idx = _spatial_split(D)
+        elif holdout in ("spatial_only", "leave_2of3_slices"):
+            if holdout == "spatial_only":
+                z_obs_idx, z_hid_idx = _spatial_split(D)
+            else:
+                z_obs_idx, z_hid_idx = _spatial_split_2of3(D)
+            t_obs_idx = np.arange(T)
             t_hid_idx = np.arange(1, T, 2)
+            obs_slice_frac = float(len(z_obs_idx) / D)
+            obs_phase_frac = float(len(t_obs_idx) / T)
             vol_obs_raw = vol[:, :, z_obs_idx, :]
             vol_obs, norm = _normalise_observed(vol_obs_raw, spacing, affine)
             gt_hidden = norm.intensity(vol[:, :, z_hid_idx, :])
@@ -876,6 +981,8 @@ def evaluate_magnitude(
             t_hid_idx = np.arange(1, T, 2)
             if t_hid_idx.size == 0:
                 raise ValueError("Need at least one hidden odd frame")
+            obs_slice_frac = float(len(z_obs_idx) / D)
+            obs_phase_frac = float(len(t_obs_idx) / T)
             vol_obs_raw = vol[:, :, z_obs_idx, :][:, :, :, t_obs_idx]
             vol_obs, norm = _normalise_observed(vol_obs_raw, spacing, affine)
             tau_obs = t_obs_idx.astype(np.float64) / float(T)
@@ -943,6 +1050,13 @@ def evaluate_magnitude(
             row["t_hid_idx"] = t_hid_idx.tolist()
         else:
             raise ValueError(f"Unknown holdout {holdout!r}")
+        row["obs_slice_frac"] = float(obs_slice_frac)
+        row["obs_phase_frac"] = float(obs_phase_frac)
+        row["mean_kspace_r_eff"] = float(mean_kspace_r_eff)
+        row["r_total"] = float(
+            mean_kspace_r_eff
+            / max(obs_slice_frac * obs_phase_frac, 1e-12)
+        )
         records.append(row)
     spatial_row = next(
         (r for r in records if r["holdout"] == "spatial_only"), None
@@ -1016,6 +1130,9 @@ def evaluate_multicoil(
     pathology: str = "-",
     include_aligned: bool = False,
     clinical_ctx: dict | None = None,
+    vendor: str = "Siemens",
+    centre: str = "Dijon",
+    dataset: str = "acdc",
 ) -> list[dict]:
     H, W, D, T = vol.shape
     sz = float(spacing[2])
@@ -1025,18 +1142,36 @@ def evaluate_multicoil(
     for holdout in holdouts:
         row = {"patient": patient, "mode": "multicoil_R8x",
                "holdout": holdout, "pathology": pathology,
+               "vendor": vendor, "centre": centre, "dataset": dataset,
                "roi": list(roi), "methods": {}}
+        obs_slice_frac = 1.0
+        obs_phase_frac = 1.0
+        mean_kspace_r_eff = 1.0
         if holdout == "temporal_only":
+            t_obs_idx = np.arange(0, T, 2)
+            obs_phase_frac = float(t_obs_idx.size / T)
             row["skipped"] = (
                 "temporal_only is not part of the multicoil_R8x spatial "
                 "leave-slices-out protocol"
             )
+            row["obs_slice_frac"] = float(obs_slice_frac)
+            row["obs_phase_frac"] = float(obs_phase_frac)
+            row["mean_kspace_r_eff"] = float(mean_kspace_r_eff)
+            row["r_total"] = float(
+                mean_kspace_r_eff
+                / max(obs_slice_frac * obs_phase_frac, 1e-12)
+            )
             records.append(row)
             continue
-        if holdout == "spatial_only":
-            z_obs_idx, z_hid_idx = _spatial_split(D)
+        if holdout in ("spatial_only", "leave_2of3_slices"):
+            if holdout == "spatial_only":
+                z_obs_idx, z_hid_idx = _spatial_split(D)
+            else:
+                z_obs_idx, z_hid_idx = _spatial_split_2of3(D)
             t_obs_idx = np.arange(0, T)
             t_hid_idx = np.arange(1, T, 2)
+            t_shared = np.arange(0, T, 2)
+            calib_vol = vol[:, :, z_obs_idx, :][:, :, :, t_shared]
             vol_obs_raw = vol[:, :, z_obs_idx, :][:, :, :, t_obs_idx]
             sim = simulate_observed_slices_zero_leakage(
                 vol_obs_raw,
@@ -1047,6 +1182,9 @@ def evaluate_multicoil(
                 coil_corr=0.30,
                 base_seed=1000,
                 device=device,
+                t_obs_idx=t_obs_idx,
+                T_full=T,
+                calib_vol=calib_vol,
             )
             x_obs = _reconstruct_multicoil_observed(sim, device)
             gt_hidden = np.abs(vol[:, :, z_hid_idx, :]).astype(np.float32)
@@ -1059,12 +1197,17 @@ def evaluate_multicoil(
             row["z_obs_idx"] = z_obs_idx.tolist()
             row["z_hid_idx"] = z_hid_idx.tolist()
             row["t_hid_idx"] = t_hid_idx.tolist()
+            obs_slice_frac = float(len(z_obs_idx) / D)
+            obs_phase_frac = float(len(t_obs_idx) / T)
+            mean_kspace_r_eff = float(np.mean([s["r_eff"] for s in sim]))
         elif holdout == "joint_spatiotemporal":
             z_obs_idx, z_hid_idx = _spatial_split(D)
             t_obs_idx = np.arange(0, T, 2)
             t_hid_idx = np.arange(1, T, 2)
             if t_hid_idx.size == 0:
                 raise ValueError("Need at least one hidden odd frame")
+            t_shared = np.arange(0, T, 2)
+            calib_vol = vol[:, :, z_obs_idx, :][:, :, :, t_shared]
             vol_obs_raw = vol[:, :, z_obs_idx, :][:, :, :, t_obs_idx]
             sim = simulate_observed_slices_zero_leakage(
                 vol_obs_raw,
@@ -1075,6 +1218,9 @@ def evaluate_multicoil(
                 coil_corr=0.30,
                 base_seed=1000,
                 device=device,
+                t_obs_idx=t_obs_idx,
+                T_full=T,
+                calib_vol=calib_vol,
             )
             x_obs = _reconstruct_multicoil_observed(sim, device)
             tau_obs = t_obs_idx.astype(np.float64) / float(T)
@@ -1135,8 +1281,18 @@ def evaluate_multicoil(
             row["z_obs_idx"] = z_obs_idx.tolist()
             row["z_hid_idx"] = z_hid_idx.tolist()
             row["t_hid_idx"] = t_hid_idx.tolist()
+            obs_slice_frac = float(len(z_obs_idx) / D)
+            obs_phase_frac = float(len(t_obs_idx) / T)
+            mean_kspace_r_eff = float(np.mean([s["r_eff"] for s in sim]))
         else:
             raise ValueError(f"Unknown holdout {holdout!r}")
+        row["obs_slice_frac"] = float(obs_slice_frac)
+        row["obs_phase_frac"] = float(obs_phase_frac)
+        row["mean_kspace_r_eff"] = float(mean_kspace_r_eff)
+        row["r_total"] = float(
+            mean_kspace_r_eff
+            / max(obs_slice_frac * obs_phase_frac, 1e-12)
+        )
         records.append(row)
     spatial_row = next(
         (r for r in records if r["holdout"] == "spatial_only"), None
@@ -1357,7 +1513,12 @@ def run(args) -> dict:
             raise ValueError(f"Unknown mode {m!r}")
     holdouts = [h.strip() for h in str(args.holdouts).split(",") if h.strip()]
     for h in holdouts:
-        if h not in ("temporal_only", "spatial_only", "joint_spatiotemporal"):
+        if h not in (
+            "temporal_only",
+            "spatial_only",
+            "joint_spatiotemporal",
+            "leave_2of3_slices",
+        ):
             raise ValueError(f"Unknown holdout {h!r}")
     steps = tuple(int(x) for x in str(args.steps).split(","))
     if len(steps) != 2 or any(s <= 0 for s in steps):
@@ -1396,6 +1557,8 @@ def run(args) -> dict:
             tasks.append({
                 "patient": patient,
                 "dataset": "acdc",
+                "vendor": "Siemens",
+                "centre": "Dijon",
                 "acdc": True,
                 "patient_dir": patient_dir,
             })
@@ -1420,6 +1583,8 @@ def run(args) -> dict:
             tasks.append({
                 "patient": pid,
                 "dataset": case.dataset,
+                "vendor": str(case.vendor),
+                "centre": str(case.centre),
                 "acdc": False,
                 "mnms": True,
                 "case": case,
@@ -1439,8 +1604,21 @@ def run(args) -> dict:
         )
 
     ckpt_path = out_dir / "phase4a_4a3_ckpt.json"
+    cohort_signature = [
+        (
+            str(task["patient"]),
+            str(task["vendor"]),
+            str(task["centre"]),
+            str(task["dataset"]),
+        )
+        for task in tasks
+    ]
+    cohort_sha256 = _cohort_sha256(cohort_signature)
     provenance = {
         "git_sha": _current_git_sha(),
+        "source_sha256": compute_source_sha256(),
+        "cohort_signature": [list(row) for row in cohort_signature],
+        "cohort_sha256": cohort_sha256,
         "dataset": dataset,
         "modes": modes,
         "holdouts": holdouts,
@@ -1467,15 +1645,21 @@ def run(args) -> dict:
                 "Checkpoint provenance/SHA mismatch; start a fresh run "
                 "directory or pass matching commit"
             )
-        if (
-            prev_prov.get("git_sha") != provenance["git_sha"]
-            and not allow_sha_mismatch
-        ):
+        if prev_prov.get("git_sha") != provenance["git_sha"]:
             raise ValueError(
                 "Checkpoint provenance/SHA mismatch; start a fresh run "
                 "directory or pass matching commit"
             )
+        if prev_prov.get("source_sha256") != provenance["source_sha256"]:
+            raise ValueError(
+                "Checkpoint provenance/SHA mismatch for source_sha256: "
+                f"{prev_prov.get('source_sha256')!r} != "
+                f"{provenance['source_sha256']!r}; "
+                "start a fresh run directory or pass matching commit"
+            )
         for key in (
+            "cohort_sha256",
+            "patients",
             "dataset",
             "modes",
             "holdouts",
@@ -1598,6 +1782,9 @@ def run(args) -> dict:
                 holdouts=holdouts, steps=steps, device=device, roi=roi,
                 pathology=pathology, include_aligned=include_aligned,
                 clinical_ctx=clinical_ctx,
+                vendor=str(task["vendor"]),
+                centre=str(task["centre"]),
+                dataset=str(task["dataset"]),
             )
         if "multicoil_R8x" in modes:
             patient_records += evaluate_multicoil(
@@ -1605,6 +1792,9 @@ def run(args) -> dict:
                 holdouts=holdouts, steps=steps, device=device, roi=roi,
                 pathology=pathology, include_aligned=include_aligned,
                 clinical_ctx=clinical_ctx,
+                vendor=str(task["vendor"]),
+                centre=str(task["centre"]),
+                dataset=str(task["dataset"]),
             )
         if (
             clinical_ctx is not None
