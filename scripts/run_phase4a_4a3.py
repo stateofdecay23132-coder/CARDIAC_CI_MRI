@@ -14,6 +14,7 @@ forbidden by hard assertion.
 from __future__ import annotations
 
 import argparse
+import gc
 import hashlib
 import json
 import math
@@ -1530,6 +1531,9 @@ def run(args) -> dict:
     allow_acdc_train_overlap = bool(
         getattr(args, "allow_acdc_train_overlap", False)
     )
+    max_minutes = float(getattr(args, "max_minutes", 0.0))
+    if max_minutes < 0:
+        raise ValueError("--max-minutes must be >= 0")
 
     acdc_dir = Path(args.acdc_dir)
     if not acdc_dir.is_absolute():
@@ -1701,11 +1705,21 @@ def run(args) -> dict:
             },
         )
 
+    run_t0 = time.time()
+    stopped_early = False
     for task in tasks:
         patient = task["patient"]
         if patient in by_patient:
             print(f"[4A.3] {patient} loaded from checkpoint", flush=True)
             continue
+        if max_minutes > 0.0 and (time.time() - run_t0) >= max_minutes * 60.0:
+            stopped_early = True
+            print(
+                f"[4A.3] Graceful stop: reached --max-minutes={max_minutes:.1f} "
+                f"({len(by_patient)}/{len(patients)} patients completed).",
+                flush=True,
+            )
+            break
         t0 = time.time()
         if task["acdc"]:
             patient_dir = task["patient_dir"]
@@ -1804,6 +1818,10 @@ def run(args) -> dict:
                 rec["full_1x_gt_img"] = clinical_ctx["full_1x_gt_img"]
         by_patient[patient] = patient_records
         _save_ckpt()
+        del patient_records, clinical_ctx, vol, lab_ed_gt, lab_es_gt
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
 
     records: list[dict] = []
     for pid in patients:
@@ -1820,6 +1838,10 @@ def run(args) -> dict:
         "provenance": provenance,
         "records": records,
         "summary": _summarise(records),
+        "completed_patients": len(by_patient),
+        "total_patients": len(patients),
+        "complete": len(by_patient) == len(patients),
+        "stopped_early": stopped_early,
     }
     _atomic_write_json(out_dir / "phase4a_4a3_dev.json", payload)
     (out_dir / "PHASE4A_4A3_DEV_REPORT.md").write_text(
@@ -1846,6 +1868,12 @@ def main():
     parser.add_argument("--holdouts", default=DEFAULT_HOLDOUTS)
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--steps", default="30,30")
+    parser.add_argument(
+        "--max-minutes",
+        type=float,
+        default=0.0,
+        help="Graceful wall-clock stop limit in minutes (0 = unlimited).",
+    )
     args = parser.parse_args()
     run(args)
 

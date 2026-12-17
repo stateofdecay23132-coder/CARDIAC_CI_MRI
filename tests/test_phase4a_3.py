@@ -980,3 +980,52 @@ def test_resume_checks_cohort_and_source_sha256(tmp_path):
         _write_and_run({"cohort_sha256": "0" * 64})
     with pytest.raises(ValueError, match="provenance/SHA mismatch"):
         _write_and_run({"source_sha256": "0" * 64})
+
+
+def test_run_phase4a_4a3_max_minutes_graceful_stop(tmp_path, monkeypatch):
+    import argparse
+    import json
+    from scripts import run_phase4a_4a3 as runner
+
+    acdc_dir = tmp_path / "acdc"
+    (acdc_dir / "patient015").mkdir(parents=True)
+    out_dir = tmp_path / "out"
+    out_dir.mkdir(parents=True)
+    clock = [0.0]
+
+    def _fake_time():
+        clock[0] += 10.0
+        return clock[0]
+
+    monkeypatch.setattr(runner.time, "time", _fake_time)
+    args = argparse.Namespace(
+        acdc_dir=acdc_dir,
+        dataset="acdc",
+        mnms_root=None,
+        per_vendor=20,
+        clinical=False,
+        nnunet_cache=tmp_path / "nnunet",
+        resume=True,
+        allow_sha_mismatch=False,
+        allow_acdc_train_overlap=False,
+        include_aligned=False,
+        patients="patient015",
+        out_dir=out_dir,
+        modes="magnitude",
+        holdouts="spatial_only",
+        device="cpu",
+        steps="2,2",
+        max_minutes=1e-9,
+    )
+    payload = runner.run(args)
+    assert payload["stopped_early"] is True
+    assert payload["complete"] is False
+    assert payload["completed_patients"] == 0
+    dev_json = out_dir / "phase4a_4a3_dev.json"
+    report = out_dir / "PHASE4A_4A3_DEV_REPORT.md"
+    assert dev_json.exists() and report.exists()
+    loaded = json.loads(dev_json.read_text(encoding="utf-8"))
+    assert loaded["stopped_early"] is True
+    assert loaded["complete"] is False
+    assert loaded["completed_patients"] == 0
+    assert report.read_text(encoding="utf-8").startswith("# Phase 4A.3")
