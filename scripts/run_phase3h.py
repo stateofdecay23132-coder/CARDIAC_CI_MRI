@@ -32,6 +32,7 @@ from scripts import phase3h_report as report
 from scripts.run_phase2_ocmr_benchmark import ensure_ocmr_file, find_dynamic_heart_roi
 from scripts.run_phase3a_ocmr_downstream import (
     _compute_anatomical_psnr, _compute_dc_residual, _rss_from_xhat,
+    _extract_gt_reference, _evaluate_downstream_method,
 )
 from scripts.run_phase3d_promptmr_and_prospective import (
     _atomic_write_json, _compute_metrics_rss_from_rss as rss_scores,
@@ -191,7 +192,7 @@ def check_lock(d, g, mask, shape, key):
     return d["runs"][key]["methods"]["promptmr_plus"], g["runs"][key]["methods"]
 
 
-def evaluate(sl, acc, dev, d, g, pred=None, pm=None, plot=None, vamp=False):
+def evaluate(sl, acc, dev, d, g, pred=None, pm=None, plot=None, vamp=False, clinical=None):
     mask, actual = make_vista_kt_mask(*sl.kspace.shape[1:], accel=acc, pe_axis=0)
     key = f"R{acc}x_vista"
     if d is None:
@@ -253,6 +254,20 @@ def evaluate(sl, acc, dev, d, g, pred=None, pm=None, plot=None, vamp=False):
             new_myo = methods["fista"]["anat_myo_psnr_db"]
             if np.isfinite(old_myo) or np.isfinite(new_myo):
                 diagnostic["fista_myo_diff"] = new_myo - old_myo
+    if clinical is not None:
+        model, ref = clinical
+        spacing = tuple(sl.meta["spacing_yx_mm"])
+        diagnostic["clinical_reference"] = ref
+        if saved_pm is not None:
+            methods["prompt"].update({k: saved_pm[k] for k in report.CLINICAL})
+            old = d["gt_ref"]
+            diagnostic["ref_frame_diff"] = max(abs(ref[k]-old[k]) for k in ("ed_frame", "es_frame"))
+            diagnostic["ref_fac_diff"] = ref["lv_fac_pct"] - old["lv_fac_pct"]
+        for name in (*xs, "prompt_replay", "prompt"):
+            if name in images:
+                methods[name].update(clinical_scores(model, images[name], gt, pred, ref, spacing, dev))
+        if saved_pm is not None and pm is not None:
+            diagnostic["pm_dice_diff"] = methods["prompt_replay"]["mean_dice_edes"] - saved_pm["mean_dice_edes"]
     if plot is not None:
         plot(gt, roi, images)
     return dict(regime=key, r_eff=float(actual), mask_sha256=digest(mask), noise_var=v,
@@ -305,8 +320,20 @@ def reference_mask(sl, model, dev):
     full = prewhiten_multicoil_kspace(sl.kspace, noise_samples=sl.noise_samples)[0]
     coils = ifft2c_torch(torch.as_tensor(full, device=dev)).cpu().numpy()
     ref = np.sqrt((np.abs(coils)**2).sum(0) + 1e-12).astype(np.float32)
-    return predict_slice_2dt_nnunet(model, ref, spacing_yx_mm=tuple(sl.meta["spacing_yx_mm"]),
-                                    device=dev)["pred"]
+    spacing = tuple(sl.meta["spacing_yx_mm"])
+    seg = predict_slice_2dt_nnunet(model, ref, spacing_yx_mm=spacing, device=dev)
+    return seg["pred"], _extract_gt_reference(seg["pred"], seg["probs"], spacing)
+
+
+def clinical_scores(model, image, gt, pred, ref, spacing, dev):
+    """Segment only the uncorrected reconstruction. Match the locked Phase 3D evaluator."""
+    from inr4d.models.nnunet2d import predict_slice_2dt_nnunet
+    image = np.asarray(image, dtype=np.float32)
+    seg = predict_slice_2dt_nnunet(model, image, spacing_yx_mm=spacing, device=dev)
+    metrics = _evaluate_downstream_method(
+        seg["pred"], seg["probs"], pred, ref, image, gt.astype(np.float32), spacing,
+        dc_residual=np.nan, recon_seconds=np.nan, seg_seconds=np.nan)
+    return {k: metrics[k] for k in report.CLINICAL}
 
 
 def finite_json(value):
@@ -362,23 +389,14 @@ def write_outputs(out, records, complete):
     md = report.markdown(groups, alerts, complete)
     (out/"PHASE3H_REPORT.md").write_text(md, encoding="utf-8")
     for regime, group in groups.items():
-        cohort = group.get("nondev", group["all"])
+        cohort = group.get("unseen_by_3h", group["all"])
         print(regime, "n =", cohort["n"])
-        for pair, key in (("harmonic_expected-prompt", "psnr_roi"),
-                          ("harmonic_expected-prompt", "anat_myo_psnr_db"),
-                          ("harmonic_expected-prompt", "hfen_roi"),
-                          ("harmonic_expected-fista_expected", "psnr_roi"),
-                          ("harmonic-fista", "sense_psnr_roi"),
-                          ("harmonic-fista", "sense_hfen_roi"),
-                          ("harmonic-fista", "val_k_res")):
-            print(pair, key, cohort[pair][key])
-    if complete and not alerts and "R8x_vista" in groups:
-        main = groups["R8x_vista"].get("nondev", {})
-        if main.get("n") == 34:
-            primary = main["harmonic_expected-prompt"]["psnr_roi"]
-            ci = primary.get("ci95")
-            print("RSS R8, n=34:", "positive paired interval" if ci and ci[0] > 0 and
-                  primary["n"] == 34 else "no confirmed improvement")
+        for pair in ("harmonic-fista", "harmonic-prompt"):
+            for key in ("sense_psnr_roi", "complex_psnr", "sense_hfen_roi", "val_k_res",
+                        "mean_dice_edes", "lv_myo_hd95_mm", "abs_lv_fac_err_auto_pp"):
+                stats = cohort[pair].get(key)
+                if stats and stats["n"]:
+                    print(pair, key, stats)
     if alerts:
         print("WARNING: paired reference discrepancies", alerts)
 
@@ -415,12 +433,13 @@ def run(args):
             last = fn
             if records and records[-1]["file"] == fn and records[-1]["data_sha256"] != sha:
                 raise ValueError(f"Input changed during resume: {fn}")
-            ref_pred = reference_mask(sl, nn, dev) if nn is not None else None
+            ref_pred, ref = reference_mask(sl, nn, dev) if nn is not None else (None, None)
         plot = None
         if args.figures and fn in (*AUDIT, *PILOT, EXTRA[0]):
             def plot(gt, roi, images):
                 report.figure(out, fn, accel, gt, roi, images)
-        row = evaluate(sl, accel, dev, d.get(fn), g.get(fn), ref_pred, pm, plot, args.vamp)
+        row = evaluate(sl, accel, dev, d.get(fn), g.get(fn), ref_pred, pm, plot, args.vamp,
+                       (nn, ref) if nn is not None else None)
         field = float(sl.meta["field_T"])
         field_group = g[fn]["field_group"] if fn in g else (
             "0.55T" if field < 1 else "1.5T" if field < 2.2 else "3.0T")

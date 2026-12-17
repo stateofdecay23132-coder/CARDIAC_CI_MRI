@@ -156,7 +156,7 @@ def test_quantitative_partition_and_paired_report():
     np.testing.assert_allclose(p["ci95"], [-.2, -.2])
 
 
-def test_end_to_end_complex_pipeline_with_heldout_data():
+def test_end_to_end_complex_pipeline_with_heldout_data(monkeypatch):
     # A deterministic toy scan exercises real whitening, FISTA, PCG and readout.
     rng = np.random.default_rng(71)
     shape = (2, 48, 36, 8)
@@ -175,7 +175,29 @@ def test_end_to_end_complex_pipeline_with_heldout_data():
     images = []
     def save(gt, box, img):
         images.append(img)
-    one = runner.evaluate(sl, 8, dev, row, row, pred, plot=save)
+    from inr4d.models import nnunet2d
+    pred[25:34, 5:15] = 3
+    pred[30:34, 5:15, 1] = 0
+    seg = dict(pred=pred, probs=np.eye(4, dtype=np.float32)[pred].transpose(3,0,1,2))
+    sl.meta = {"spacing_yx_mm": (1., 1.)}
+    ref = runner._extract_gt_reference(pred, seg["probs"], (1., 1.))
+    row["gt_ref"] = ref
+    m.update(dict.fromkeys(runner.report.CLINICAL, 0.5))
+    seen = []
+    def infer(model, image, **kw):
+        seen.append(image)
+        return seg
+    monkeypatch.setattr(nnunet2d, "predict_slice_2dt_nnunet", infer)
+    one = runner.evaluate(sl, 8, dev, row, row, pred, plot=save, clinical=(object(), ref))
+    assert len(seen) == 2
+    for image, name in zip(seen, ("fista", "harmonic")):
+        np.testing.assert_array_equal(image, images[0][name])
+        assert one["methods"][name]["mean_dice_edes"] == 1
+        assert "mean_dice_edes" not in one["methods"][name+"_expected"]
+    assert one["methods"]["prompt"]["mean_dice_edes"] == 0.5
+    one.update(file="toy", field_group="test")
+    group = runner.report.summarize([one], (), ())["R8x_vista"]["unseen_by_3h"]
+    assert group["harmonic-prompt"]["mean_dice_edes"]["delta"] == .5
     k[:, ~mask] *= 30
     two = runner.evaluate(sl, 8, dev, row, row, None, plot=save)
     for name in images[0]:
@@ -215,3 +237,52 @@ def test_resume_progress_and_reject_changed_configuration(tmp_path, monkeypatch)
     args.accel = [8, 12]
     with pytest.raises(ValueError, match="Incompatible"):
         runner.run(args)
+
+
+def test_clinical_metrics_and_phases(monkeypatch):
+    from inr4d.models import nnunet2d
+    mask = np.zeros((32, 32, 3), dtype=np.uint8)
+    mask[1:6, 1:7] = 1
+    mask[9:13, 4:20] = 2
+    for i, height in enumerate((10, 5, 8)):
+        mask[15:15+height, 8:18, i] = 3
+    def segmentation(m):
+        return dict(pred=m, probs=np.eye(4, dtype=np.float32)[m].transpose(3, 0, 1, 2))
+    spacing = (2., 1.)
+    ref = runner._extract_gt_reference(mask, segmentation(mask)["probs"], spacing)
+    assert ref["lv_fac_pct"] == 50
+    image = mask.astype(np.float32)
+    def measure(m):
+        def infer(model, x, spacing_yx_mm, device):
+            assert spacing_yx_mm == spacing
+            np.testing.assert_array_equal(x, image)
+            return segmentation(m)
+        monkeypatch.setattr(nnunet2d, "predict_slice_2dt_nnunet", infer)
+        return runner.clinical_scores(None, image, image, mask, ref, spacing, "cpu")
+    same = measure(mask)
+    assert same["mean_dice_edes"] == 1 and same["lv_myo_hd95_mm"] == 0
+    shifted = measure(np.roll(mask, 1, axis=0))
+    assert shifted["lv_myo_hd95_mm"] == pytest.approx(2)
+    assert shifted["mean_dice_edes"] < 1
+    temporal = measure(mask[:, :, [0, 2, 1]])
+    assert temporal["abs_lv_fac_err_auto_pp"] == 0
+    assert temporal["abs_lv_fac_err_oracle_pp"] == pytest.approx(30)
+    missing = measure(np.zeros_like(mask))
+    assert missing["mean_dice_edes"] == 0 and missing["lv_myo_hd95_mm"] == 50
+
+
+def test_locked_clinical_fields_and_direction():
+    import json
+    from scripts import phase3h_report as rep
+    path = runner.ROOT/"results/phase3d_promptmr_prospective/phase3d_retro_raw.json"
+    rows = json.loads(path.read_text())["records"]
+    assert len(rows) == 36
+    for r in rows:
+        for key in ("R8x_vista", "R12x_vista"):
+            pm = r["runs"][key]["methods"]["promptmr_plus"]
+            assert set(rep.CLINICAL) <= pm.keys()
+            assert np.isfinite(pm["mean_dice_edes"])
+    for k in rep.CLINICAL:
+        a, b = (1., 0.) if "dice" in k else (0., 1.)
+        records = [{"methods": {"harmonic": {k: a}, "prompt": {k: b}}}]
+        assert rep.paired(records, "harmonic", "prompt", k)["wins"] == 1

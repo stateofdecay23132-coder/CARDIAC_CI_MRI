@@ -13,7 +13,12 @@ IMAGE_METRICS = ("psnr_roi", "psnr_full", "ssim_roi", "xt_ssim", "hfen_roi",
 SIGNAL_METRICS = ("sense_psnr_roi", "sense_hfen_roi", "sense_xt_ssim",
                   "complex_psnr", "dynamic_complex_psnr", "val_k_res", "train_residual",
                   "myo_sense_psnr", "myo_sense_hfen")
+CLINICAL = ("mean_dice_edes", "lv_dice_edes", "myo_dice_edes", "rv_dice_edes",
+            "lv_myo_hd95_mm", "lv_hd95_mm", "myo_hd95_mm", "rv_hd95_mm",
+            "abs_lv_fac_err_auto_pp", "abs_lv_fac_err_oracle_pp")
 COMPARISONS = (
+    ("harmonic", "prompt_replay"),
+    ("prompt_replay", "prompt"),
     ("harmonic_expected", "prompt"),
     ("fista_expected", "prompt"),
     ("harmonic_expected", "fista_expected"),
@@ -45,7 +50,7 @@ def paired(records, first, second, metric):
         return {"n": 0, "missing": len(records)}
     a, b = np.asarray(pairs).T
     diff = a-b
-    sign = -1 if metric.endswith(("_res", "_residual", "_contrib")) or "hfen" in metric else 1
+    sign = -1 if metric.endswith(("_res", "_residual", "_contrib", "hd95_mm", "_err_auto_pp", "_err_oracle_pp")) or "hfen" in metric else 1
     ci = None
     if len(diff) >= 5:
         boot = np.random.default_rng(42).choice(diff, (10000, len(diff))).mean(axis=1)
@@ -76,6 +81,8 @@ def summarize(records, dev, check):
                 if not {first, second}.issubset(subset[0]["methods"]):
                     continue
                 keys = IMAGE_METRICS + (SIGNAL_METRICS if first == "harmonic" and second in {"fista", "vamp"} else ())
+                if all("_expected" not in m and "_dc" not in m for m in (first, second)):
+                    keys += CLINICAL
                 rows[f"{first}-{second}"] = {k: paired(subset, first, second, k) for k in keys}
     return out
 
@@ -83,7 +90,7 @@ def summarize(records, dev, check):
 def write_table(out: Path, records):
     with (out / "phase3h_cases.csv").open("w", newline="", encoding="utf-8") as f:
         keys = ["file", "regime", "field_group", "method", "weak_fraction",
-                "myo_fraction_in_roi", *IMAGE_METRICS, *SIGNAL_METRICS]
+                "myo_fraction_in_roi", *IMAGE_METRICS, *SIGNAL_METRICS, *CLINICAL]
         writer = csv.DictWriter(f, fieldnames=keys, extrasaction="ignore")
         writer.writeheader()
         for r in records:
@@ -95,9 +102,9 @@ def write_table(out: Path, records):
 
 def parity_alerts(records):
     """Flag discrepancies without removing scans."""
-    limits = dict(fista_psnr_diff=.05, val_diff=.0005, pm_psnr_diff=.05, fista_myo_diff=.05)
+    limits = dict(ref_frame_diff=0, ref_fac_diff=.1, pm_dice_diff=.005, fista_psnr_diff=.05, val_diff=.0005, pm_psnr_diff=.05, fista_myo_diff=.05)
     return [f"{r['file']} {r['regime']} {k}={v}" for r in records
-            for k, v in r["diagnostic"].items() if k in limits and (v is None or abs(v) > limits[k])]
+            for k, v in r["diagnostic"].items() if k in limits and (v is None or not np.isfinite(v) or abs(v) > limits[k])]
 
 
 def markdown(groups, alerts, complete):
@@ -105,7 +112,7 @@ def markdown(groups, alerts, complete):
              "Разность равна первому методу минус второй. Для HFEN и valK меньше лучше.",
              "Единица сравнения — скан. Интервалы 95% рассчитаны по 10 000 парных бутстрэп-выборок при n ≥ 5.",
              "Разные сканы могут принадлежать одному человеку. R8× — основная проверка. Остальные сравнения исследовательские.",
-             "Сравнение с PromptMR+ относится к RSS. Комплексная проекция и valK сравнивают два решения SENSE.",
+             "С PromptMR+ сравниваются RSS и согласие сегментаций nnU-Net. Комплексная проекция и valK сравнивают два решения SENSE.",
              "Методы с суффиксом expected предсказывают средний зашумлённый RSS по модели пропущенных отсчётов.",
              "Суффикс dc обозначает прямой RSS после подстановки измеренных линий. Без суффикса показан модуль решения.",
              "Используйте phase3h_cases.csv для проверки покрытия миокарда ROI и пропущенных метрик.",
@@ -113,7 +120,25 @@ def markdown(groups, alerts, complete):
     if not complete or alerts:
         lines += ["**Неполный прогон или расхождение контрольных метрик. Вывод об общем превосходстве не делается.**",
                   *alerts]
-    lines += ["## Основные разности", "",
+    lines += ["## Сигнал и согласие с nnU-Net полного RSS", "",
+              "Основная группа unseen_by_3h. Δ = Harmonic SENSE минус указанный метод, без коррекции RSS.",
+              "Для HD95 (мм) и |ΔFAC| (п.п.) лучше меньше. В скобках число валидных пар.",
+              "Маски автоматические. Отсутствие фазы сети исключает прямое сравнение комплексного сигнала с ней.", "",
+              "|Режим|Группа|Метод|SENSE|Complex|HFEN SENSE|valK|Dice ED/ES|HD95 LV+MYO|Ошибка FAC Auto|Ошибка FAC Oracle|",
+              "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
+    for regime, group in groups.items():
+        for label, data in group.items():
+            for other in ("fista", "prompt", "prompt_replay", "vamp"):
+                pair = data.get("harmonic-"+other)
+                if not pair:
+                    continue
+                cells = []
+                for k in ("sense_psnr_roi", "complex_psnr", "sense_hfen_roi", "val_k_res",
+                          "mean_dice_edes", "lv_myo_hd95_mm", "abs_lv_fac_err_auto_pp", "abs_lv_fac_err_oracle_pp"):
+                    p = pair.get(k)
+                    cells.append(f"{p['delta']:+.5f} ({p['n']})" if p and p["n"] else "—")
+                lines.append("|"+"|".join([regime, label, other, *cells])+"|")
+    lines += ["", "## Диагностика ожидаемого RSS", "",
               "|Режим|Группа|n|RSS PSNR против PromptMR+, дБ|95% ДИ|Побед|Δ миокард, дБ|Δ SENSE к FISTA, дБ|Δ valK к FISTA|",
               "|---|---|---:|---:|---|---:|---:|---:|---:|"]
     for regime, group in groups.items():
