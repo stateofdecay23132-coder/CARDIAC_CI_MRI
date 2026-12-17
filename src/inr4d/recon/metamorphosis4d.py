@@ -286,6 +286,113 @@ def synthesize_cubic_bspline_z(
     return _interp(vol.astype(np.float64)).astype(np.float32)
 
 
+def _z_alpha_interval(
+    z_obs_mm: np.ndarray, z_query_mm: float, D: int
+) -> tuple[int, int, float]:
+    """Clamped linear interval (lo, hi, alpha) for one physical z query."""
+    if D == 1:
+        return 0, 0, 0.0
+    if z_query_mm <= z_obs_mm[0]:
+        return 0, 1, 0.0
+    if z_query_mm >= z_obs_mm[-1]:
+        return D - 2, D - 1, 1.0
+    hi = int(np.searchsorted(z_obs_mm, z_query_mm, side="right"))
+    lo = hi - 1
+    denom = z_obs_mm[hi] - z_obs_mm[lo]
+    alpha = float((z_query_mm - z_obs_mm[lo]) / denom) if denom != 0 else 0.0
+    return lo, hi, float(np.clip(alpha, 0.0, 1.0))
+
+
+def _synthesize_gauge_linear_z(
+    vol_obs: np.ndarray,
+    z_obs_mm: np.ndarray,
+    z_query_mm: np.ndarray,
+    spacing_xy: tuple[float, float],
+    device: str | torch.device = "cpu",
+) -> np.ndarray:
+    """Zero-warping pairwise gauge-covariant phase transport + linear z blend."""
+    vol = np.asarray(vol_obs)
+    z_o = np.asarray(z_obs_mm, dtype=np.float64).reshape(-1)
+    z_q = np.asarray(z_query_mm, dtype=np.float64).reshape(-1)
+    if not np.iscomplexobj(vol):
+        return synthesize_linear_z(vol, z_o, z_q)
+    H, W, D, T = vol.shape
+    if z_o.size != D:
+        raise ValueError("z_obs_mm length must match axis 2 of vol_obs")
+    if D == 1:
+        return synthesize_linear_z(vol, z_o, z_q)
+    dev = torch.device(device)
+    torch_vol = _to_float32_complex64(torch.as_tensor(vol), dev)
+    cache: dict[tuple[int, int], tuple[torch.Tensor, torch.Tensor]] = {}
+    outputs: list[np.ndarray] = []
+    with torch.no_grad():
+        for zq in z_q:
+            lo, hi, alpha = _z_alpha_interval(z_o, float(zq), D)
+            key = (lo, hi)
+            if key not in cache:
+                x0 = torch_vol[:, :, lo, :]
+                x1 = torch_vol[:, :, hi, :]
+                u_z, theta_eff = estimate_z_phase_transport(
+                    x0, x1, spacing_xy
+                )
+                cache[key] = (u_z.detach(), theta_eff.detach())
+            u_z, theta_eff = cache[key]
+            x0 = torch_vol[:, :, lo, :]
+            x1 = torch_vol[:, :, hi, :]
+            base = (1.0 - alpha) * x0 + alpha * (u_z[..., None] * x1)
+            xq = _phase_exp(alpha, theta_eff)[..., None] * base
+            outputs.append(xq.detach().cpu().numpy().astype(np.complex64))
+    if not outputs:
+        return np.zeros((H, W, 0, T), dtype=np.complex64)
+    return np.stack(outputs, axis=2).astype(np.complex64)
+
+
+def _synthesize_gauge_cubic_z(
+    vol_obs: np.ndarray,
+    z_obs_mm: np.ndarray,
+    z_query_mm: np.ndarray,
+    spacing_xy: tuple[float, float],
+    device: str | torch.device = "cpu",
+) -> np.ndarray:
+    """Zero-warping cumulative gauge-covariant z phase unwrapping + cubic B-spline."""
+    vol = np.asarray(vol_obs)
+    z_o = np.asarray(z_obs_mm, dtype=np.float64).reshape(-1)
+    z_q = np.asarray(z_query_mm, dtype=np.float64).reshape(-1)
+    if not np.iscomplexobj(vol):
+        return synthesize_cubic_bspline_z(vol, z_o, z_q)
+    H, W, D, T = vol.shape
+    if z_o.size != D:
+        raise ValueError("z_obs_mm length must match axis 2 of vol_obs")
+    if D == 1:
+        return synthesize_cubic_bspline_z(vol, z_o, z_q)
+    dev = torch.device(device)
+    torch_vol = _to_float32_complex64(torch.as_tensor(vol), dev)
+    cum_theta = torch.zeros((D, H, W), dtype=torch.float32, device=dev)
+    with torch.no_grad():
+        for d in range(D - 1):
+            _, th_d = estimate_z_phase_transport(
+                torch_vol[:, :, d, :], torch_vol[:, :, d + 1, :], spacing_xy
+            )
+            cum_theta[d + 1] = cum_theta[d] + th_d
+        unwrapped = torch.empty_like(torch_vol)
+        for d in range(D):
+            phase = torch.complex(
+                torch.cos(cum_theta[d]), torch.sin(cum_theta[d])
+            )
+            unwrapped[:, :, d, :] = phase[..., None] * torch_vol[:, :, d, :]
+    unwrapped_np = unwrapped.detach().cpu().numpy().astype(np.complex64)
+    synth_unwrapped = synthesize_cubic_bspline_z(unwrapped_np, z_o, z_q)
+    cum_np = cum_theta.detach().cpu().numpy().astype(np.float64)  # [D, H, W]
+    Q = z_q.size
+    theta_q = np.empty((H, W, Q), dtype=np.float64)
+    for qi, zq in enumerate(z_q):
+        lo, hi, alpha = _z_alpha_interval(z_o, float(zq), D)
+        theta_q[:, :, qi] = (1.0 - alpha) * cum_np[lo] + alpha * cum_np[hi]
+    back_phase = np.exp(-1j * theta_q)[:, :, :, None]
+    out = back_phase * synth_unwrapped.astype(np.complex128)
+    return out.astype(np.complex64)
+
+
 # ---------------------------------------------------------------------------
 # 1.4 Pairwise SVF and VarPro image metamorphosis
 # ---------------------------------------------------------------------------
@@ -558,6 +665,25 @@ def _pair_result(
                 + (det_pos <= 0).to(torch.float32).mean().item()
             )
         )
+        log_j = torch.log(
+            torch.cat([det_neg.reshape(-1), det_pos.reshape(-1)]).clamp_min(1e-8)
+        )
+        log_det_j_mean_abs = float(log_j.abs().mean().item())
+        log_det_j_std = float(log_j.std(unbiased=False).item())
+        log_det_j_p99_abs = float(torch.quantile(log_j.abs(), 0.99).item())
+        max_det_j = float(max(det_neg.max().item(), det_pos.max().item()))
+        extreme_deform_frac = float(
+            ((det_neg < 0.25) | (det_neg > 4.0)).float().mean().item() * 0.5
+            + ((det_pos < 0.25) | (det_pos > 4.0)).float().mean().item() * 0.5
+        )
+        comp_fwd = compose_disp_mm(u_pos, u_neg, spacing_xy)
+        comp_bwd = compose_disp_mm(u_neg, u_pos, spacing_xy)
+        ice_fwd = torch.sqrt(comp_fwd[0] ** 2 + comp_fwd[1] ** 2)
+        ice_bwd = torch.sqrt(comp_bwd[0] ** 2 + comp_bwd[1] ** 2)
+        inv_cons_mean_mm = float(
+            0.5 * (ice_fwd.mean().item() + ice_bwd.mean().item())
+        )
+        inv_cons_max_mm = float(max(ice_fwd.max().item(), ice_bwd.max().item()))
         if raw_diff_energy < 1e-10:
             transport_explained_frac = 1.0
             source_ratio = 0.0
@@ -579,6 +705,13 @@ def _pair_result(
         "min_det_j": min_det_j,
         "std_det_j": std_det_j,
         "folding_frac": folding_frac,
+        "log_det_j_mean_abs": log_det_j_mean_abs,
+        "log_det_j_std": log_det_j_std,
+        "log_det_j_p99_abs": log_det_j_p99_abs,
+        "max_det_j": max_det_j,
+        "extreme_deform_frac": extreme_deform_frac,
+        "inv_cons_mean_mm": inv_cons_mean_mm,
+        "inv_cons_max_mm": inv_cons_max_mm,
     }
     return {
         "v_mm": v_mm.detach(),
@@ -759,6 +892,13 @@ def _summary_from_diagnostics(diags: list[dict]) -> dict:
             "min_det_j": 1.0,
             "max_folding_frac": 0.0,
             "std_det_j": 0.0,
+            "mean_log_det_j_mean_abs": 0.0,
+            "mean_log_det_j_std": 0.0,
+            "max_log_det_j_p99_abs": 0.0,
+            "max_det_j": 1.0,
+            "mean_extreme_deform_frac": 0.0,
+            "mean_inv_cons_mean_mm": 0.0,
+            "max_inv_cons_max_mm": 0.0,
         }
     return {
         "mean_transport_energy": float(np.mean([d["transport_energy"] for d in diags])),
@@ -770,6 +910,25 @@ def _summary_from_diagnostics(diags: list[dict]) -> dict:
         "min_det_j": float(min(d["min_det_j"] for d in diags)),
         "max_folding_frac": float(max(d["folding_frac"] for d in diags)),
         "std_det_j": float(np.mean([d["std_det_j"] for d in diags])),
+        "mean_log_det_j_mean_abs": float(
+            np.mean([d["log_det_j_mean_abs"] for d in diags])
+        ),
+        "mean_log_det_j_std": float(
+            np.mean([d["log_det_j_std"] for d in diags])
+        ),
+        "max_log_det_j_p99_abs": float(
+            max(d["log_det_j_p99_abs"] for d in diags)
+        ),
+        "max_det_j": float(max(d["max_det_j"] for d in diags)),
+        "mean_extreme_deform_frac": float(
+            np.mean([d["extreme_deform_frac"] for d in diags])
+        ),
+        "mean_inv_cons_mean_mm": float(
+            np.mean([d["inv_cons_mean_mm"] for d in diags])
+        ),
+        "max_inv_cons_max_mm": float(
+            max(d["inv_cons_max_mm"] for d in diags)
+        ),
     }
 
 
@@ -789,7 +948,17 @@ def synthesize_volume_4d(
     device: str | torch.device = "cpu",
 ) -> dict:
     """Synthesize a 4D volume at arbitrary physical z query coordinates (mm)."""
-    allowed = ("linear_z", "cubic_bspline_z", "gauge_svf_4d", "gauge_metamorphosis_4d")
+    allowed = (
+        "linear_z",
+        "cubic_bspline_z",
+        "linear_z_mag",
+        "cubic_bspline_z_mag",
+        "gauge_linear_z",
+        "gauge_cubic_z",
+        "svf_magnitude",
+        "gauge_svf_4d",
+        "gauge_metamorphosis_4d",
+    )
     if method not in allowed:
         raise ValueError(f"Unknown method {method!r}; expected one of {allowed}")
     vol = np.asarray(vol_obs)
@@ -803,31 +972,65 @@ def synthesize_volume_4d(
     if D < 2 and method.startswith("gauge_"):
         raise ValueError("At least two observed slices are required for gauge methods")
 
+    if method == "svf_magnitude":
+        mag = np.abs(vol).astype(np.float32)
+        return synthesize_volume_4d(
+            mag,
+            z_o,
+            z_q,
+            spacing_xy,
+            method="gauge_svf_4d",
+            align_stack=align_stack,
+            lam_v=lam_v,
+            lam_q=lam_q,
+            mu_q=mu_q,
+            rkhs_sigma_mm=rkhs_sigma_mm,
+            steps=steps,
+            device=device,
+        )
+
+    align_source = (
+        np.abs(vol).astype(np.float32)
+        if method in ("linear_z_mag", "cubic_bspline_z_mag")
+        else vol
+    )
     shifts_obs = None
     if align_stack:
-        shifts_obs = estimate_slice_stack_alignment(vol, z_o, spacing_xy)
-        work_vol = apply_slice_shifts_mm(vol, shifts_obs, spacing_xy)
+        shifts_obs = estimate_slice_stack_alignment(
+            align_source, z_o, spacing_xy
+        )
+        work_vol = apply_slice_shifts_mm(align_source, shifts_obs, spacing_xy)
     else:
-        work_vol = vol
+        work_vol = align_source
 
-    if method == "linear_z":
-        synth = synthesize_linear_z(work_vol, z_o, z_q)
-        out_dict = {
-            "synthesized": synth,
-            "pair_diagnostics": [],
-            "summary": _summary_from_diagnostics([]),
-            "align_shifts_mm": shifts_obs,
-        }
-        if align_stack:
-            shifts_q = np.stack(
-                [np.interp(z_q, z_o, shifts_obs[:, c]) for c in range(2)], axis=1
+    if method in (
+        "linear_z",
+        "cubic_bspline_z",
+        "linear_z_mag",
+        "cubic_bspline_z_mag",
+        "gauge_linear_z",
+        "gauge_cubic_z",
+    ):
+        if method == "linear_z":
+            synth = synthesize_linear_z(work_vol, z_o, z_q)
+        elif method == "cubic_bspline_z":
+            synth = synthesize_cubic_bspline_z(work_vol, z_o, z_q)
+        elif method == "linear_z_mag":
+            synth = synthesize_linear_z(
+                np.abs(work_vol).astype(np.float32), z_o, z_q
             )
-            out_dict["synthesized"] = apply_slice_shifts_mm(
-                synth, -shifts_q, spacing_xy
+        elif method == "cubic_bspline_z_mag":
+            synth = synthesize_cubic_bspline_z(
+                np.abs(work_vol).astype(np.float32), z_o, z_q
             )
-        return out_dict
-    if method == "cubic_bspline_z":
-        synth = synthesize_cubic_bspline_z(work_vol, z_o, z_q)
+        elif method == "gauge_linear_z":
+            synth = _synthesize_gauge_linear_z(
+                work_vol, z_o, z_q, spacing_xy, device=device
+            )
+        else:
+            synth = _synthesize_gauge_cubic_z(
+                work_vol, z_o, z_q, spacing_xy, device=device
+            )
         out_dict = {
             "synthesized": synth,
             "pair_diagnostics": [],
@@ -853,17 +1056,7 @@ def synthesize_volume_4d(
     outputs: list[np.ndarray] = []
 
     for zq in z_q:
-        if zq <= z_o[0]:
-            lo, hi, alpha = 0, 1, 0.0
-        elif zq >= z_o[-1]:
-            lo, hi, alpha = D - 2, D - 1, 1.0
-        else:
-            hi_idx = int(np.searchsorted(z_o, zq, side="right"))
-            lo = hi_idx - 1
-            hi = hi_idx
-            denom = z_o[hi] - z_o[lo]
-            alpha = float((zq - z_o[lo]) / denom) if denom != 0 else 0.0
-            alpha = float(np.clip(alpha, 0.0, 1.0))
+        lo, hi, alpha = _z_alpha_interval(z_o, float(zq), D)
         key = (lo, hi)
         if key not in pair_cache:
             x0 = torch_vol[:, :, lo, :]

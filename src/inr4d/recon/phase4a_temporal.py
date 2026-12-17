@@ -43,8 +43,30 @@ def synthesize_cubic_periodic(
     return out.astype(np.complex64)
 
 
-def synthesize_fourier_sym_nyquist(x_obs: np.ndarray, tau_query: np.ndarray) -> np.ndarray:
+def is_uniform_periodic_grid(tau_obs: np.ndarray, atol: float = 1e-6) -> bool:
+    """Return True iff ``tau_obs`` is strictly increasing in [0, 1) and uniformly periodic."""
+    tau_o = np.asarray(tau_obs, dtype=np.float64).reshape(-1)
+    if tau_o.size == 0:
+        return False
+    if not (np.all(tau_o >= 0.0) and np.all(tau_o < 1.0)):
+        return False
+    if tau_o.size > 1 and not np.all(np.diff(tau_o) > 0.0):
+        return False
+    diffs = np.diff(np.concatenate([tau_o, [tau_o[0] + 1.0]]))
+    return bool(np.allclose(diffs, 1.0 / tau_o.size, atol=atol))
+
+
+def synthesize_fourier_sym_nyquist(
+    x_obs: np.ndarray,
+    tau_query: np.ndarray,
+    tau_obs: np.ndarray | None = None,
+) -> np.ndarray:
     """Exact trigonometric synthesis on a uniform grid with symmetric Nyquist handling."""
+    if tau_obs is not None and not is_uniform_periodic_grid(tau_obs):
+        raise ValueError(
+            "synthesize_fourier_sym_nyquist requires a uniform periodic grid; "
+            "use synthesize_fourier_ls for odd-T / non-uniform grids"
+        )
     x = np.asarray(x_obs, dtype=np.complex128)
     T_obs = x.shape[-1]
     tau_q = np.asarray(tau_query, dtype=np.float64).reshape(-1)

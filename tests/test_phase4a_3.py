@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import math
+from pathlib import Path
 
 import numpy as np
 import pytest
 
 from inr4d.recon.metamorphosis4d import (
     estimate_slice_stack_alignment,
+    fit_pair_metamorphosis,
+    fit_pair_svf,
     simulate_observed_slices_zero_leakage,
     synthesize_volume_4d,
 )
@@ -299,3 +302,188 @@ def test_patient051_forbidden_guard():
         runner.validate_patients(["patient015", "patient051"])
     with pytest.raises(ValueError):
         runner.parse_patients("patient051,patient016")
+
+
+def test_new_z_baselines_and_gauge_phase_preservation():
+    H = W = 32
+    yy, xx = np.meshgrid(np.arange(H), np.arange(W), indexing="ij")
+    m = np.exp(
+        -((yy - 15.5) ** 2 + (xx - 15.5) ** 2) / (2.0 * 5.0 ** 2)
+    ).astype(np.float32)[..., None]
+    vol = np.stack(
+        [((m if d % 2 == 0 else -m) + 0.0j).astype(np.complex64) for d in range(4)],
+        axis=2,
+    )
+    z = np.arange(4, dtype=np.float64) * 10.0
+    zq = np.array([5.0, 15.0, 25.0])
+    m_mean = float(np.mean(m))
+    for method in (
+        "gauge_linear_z",
+        "gauge_cubic_z",
+        "linear_z_mag",
+        "cubic_bspline_z_mag",
+        "svf_magnitude",
+    ):
+        res = synthesize_volume_4d(
+            vol, z, zq, (1.5, 1.5), method=method, steps=(4, 4),
+            device="cpu",
+        )
+        synth = res["synthesized"]
+        assert np.isfinite(synth).all()
+        assert float(np.mean(np.abs(synth))) > 0.95 * m_mean
+        for key in (
+            "mean_log_det_j_mean_abs",
+            "mean_log_det_j_std",
+            "max_log_det_j_p99_abs",
+            "max_det_j",
+            "mean_extreme_deform_frac",
+            "mean_inv_cons_mean_mm",
+            "max_inv_cons_max_mm",
+        ):
+            assert key in res["summary"]
+            assert math.isfinite(float(res["summary"][key]))
+    lin = synthesize_volume_4d(
+        vol, z, zq, (1.5, 1.5), method="linear_z", steps=(4, 4),
+        device="cpu",
+    )["synthesized"]
+    assert float(np.mean(np.abs(lin))) < 1e-5
+
+
+def test_log_jacobian_and_inverse_consistency_diagnostics():
+    fields = (
+        "log_det_j_mean_abs",
+        "log_det_j_std",
+        "log_det_j_p99_abs",
+        "max_det_j",
+        "extreme_deform_frac",
+        "inv_cons_mean_mm",
+        "inv_cons_max_mm",
+    )
+    H = W = 40
+    yy, xx = np.meshgrid(np.arange(H), np.arange(W), indexing="ij")
+
+    def blob(cy, cx):
+        return np.exp(
+            -((yy - cy) ** 2 + (xx - cx) ** 2) / (2.0 * 5.0 ** 2)
+        ).astype(np.float32)[..., None]
+
+    x0 = blob(19.0, 19.0)
+    x1 = blob(22.0, 21.0)
+    for fit in (fit_pair_svf, fit_pair_metamorphosis):
+        res = fit(x0, x1, (1.5, 1.5), 10.0, steps=(20, 20), device="cpu")
+        diag = res["diagnostics"]
+        for key in fields:
+            assert key in diag
+            assert math.isfinite(float(diag[key]))
+        assert float(diag["inv_cons_mean_mm"]) < 0.2
+
+    H = W = 48
+    x0r = _annulus(H, W, 8.0, 13.0)
+    x1r = _annulus(H, W, 5.0, 10.0)
+    vol = np.stack([x0r, x1r], axis=2)
+    res = synthesize_volume_4d(
+        vol, np.array([0.0, 10.0]), np.array([5.0]), (1.5, 1.5),
+        method="gauge_svf_4d", steps=(20, 20), device="cpu",
+    )
+    diag = res["pair_diagnostics"][0]
+    for key in fields:
+        assert key in diag
+        assert math.isfinite(float(diag[key]))
+    assert float(diag["inv_cons_mean_mm"]) < 0.2
+    summary = res["summary"]
+    for key in (
+        "mean_log_det_j_mean_abs",
+        "mean_log_det_j_std",
+        "max_log_det_j_p99_abs",
+        "max_det_j",
+        "mean_extreme_deform_frac",
+        "mean_inv_cons_mean_mm",
+        "max_inv_cons_max_mm",
+    ):
+        assert key in summary
+        assert math.isfinite(float(summary[key]))
+
+
+def test_end_to_end_multicoil_unwhitening_zero_leakage():
+    from scripts import run_phase4a_4a3 as runner
+
+    rng = np.random.default_rng(23)
+    vol = rng.random((32, 32, 5, 4)).astype(np.float32)
+    z_obs = np.array([0, 2, 4])
+    z_hid = np.array([1, 3])
+    t_obs = np.array([0, 2])
+    t_hid = np.array([1, 3])
+    z_obs_mm = z_obs.astype(np.float64) * 10.0
+    z_hid_mm = z_hid.astype(np.float64) * 10.0
+
+    def pipeline(v):
+        obs = v[:, :, z_obs, :][:, :, :, t_obs]
+        sim = simulate_observed_slices_zero_leakage(
+            obs,
+            z_obs,
+            accel=4.0,
+            snr_db=20.0,
+            n_coils=2,
+            coil_corr=0.30,
+            base_seed=1000,
+            device="cpu",
+        )
+        x_obs = runner._reconstruct_multicoil_observed(sim, device="cpu")
+        res = synthesize_volume_4d(
+            x_obs,
+            z_obs_mm,
+            z_hid_mm,
+            (1.5, 1.5),
+            method="gauge_metamorphosis_4d",
+            steps=(2, 2),
+            device="cpu",
+        )
+        return x_obs, res["synthesized"]
+
+    ref_x, ref_synth = pipeline(vol)
+    mutated = vol.copy()
+    mutated[:, :, z_hid, :] += 1e6
+    mutated[:, :, :, t_hid] += 1e6
+    got_x, got_synth = pipeline(mutated)
+    assert float(np.max(np.abs(ref_x - got_x))) == 0.0
+    assert float(np.max(np.abs(ref_synth - got_synth))) == 0.0
+
+
+def test_joint_st_four_quadrants_and_identical_coordinate_check():
+    from scripts import run_phase4a_4a3 as runner
+
+    rng = np.random.default_rng(31)
+    vol = rng.random((32, 32, 5, 6)).astype(np.float32)
+    spacing = (1.5, 1.5, 10.0)
+    affine = np.eye(4)
+    records = runner.evaluate_magnitude(
+        "patient015",
+        Path("."),
+        vol,
+        spacing,
+        affine,
+        holdouts=["spatial_only", "joint_spatiotemporal"],
+        steps=(2, 2),
+        device="cpu",
+        roi=(0, 32, 0, 32),
+    )
+    spatial = [r for r in records if r["holdout"] == "spatial_only"][0]
+    joint = [r for r in records if r["holdout"] == "joint_spatiotemporal"][0]
+    assert spatial["methods"]
+    assert joint["methods"]
+    for name, entry in spatial["methods"].items():
+        assert "on_zhid_thid" in entry, name
+        for key, value in entry["on_zhid_thid"].items():
+            assert math.isfinite(float(value)), (name, key)
+    for name, entry in joint["methods"].items():
+        for quad in (
+            "quad_zobs_tobs",
+            "quad_zobs_thid",
+            "quad_zhid_tobs",
+            "quad_zhid_thid",
+        ):
+            assert quad in entry, (name, quad)
+            for key, value in entry[quad].items():
+                assert math.isfinite(float(value)), (name, quad, key)
+        assert "delta_vs_spatial_on_zhid_thid" in entry
+        assert math.isfinite(float(entry["delta_vs_spatial_on_zhid_thid"]))

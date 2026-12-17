@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 
 import numpy as np
+import pytest
 import torch
 
 from inr4d.recon import harmonic_ext as he
@@ -207,6 +208,36 @@ def test_temporal_synthesis_nyquist_and_odd_T():
     assert float(np.max(np.abs(est.astype(np.complex128) - x_true))) < 1e-6
     naive = tp.synthesize_fourier_sym_nyquist(x_obs, tau_hid)
     assert float(np.max(np.abs(naive.astype(np.complex128) - x_true))) > 1e-2
+
+
+def test_fourier_sym_nyquist_rejects_nonuniform_odd_T():
+    rng = np.random.default_rng(12)
+    T_odd = 21
+    t_obs_odd = np.arange(0, T_odd, 2)
+    tau_obs_odd = t_obs_odd.astype(np.float64) / float(T_odd)
+    assert not tp.is_uniform_periodic_grid(tau_obs_odd)
+    x_odd = (
+        rng.normal(size=(2, 3, t_obs_odd.size))
+        + 1j * rng.normal(size=(2, 3, t_obs_odd.size))
+    ).astype(np.complex128)
+    tau_q_odd = np.arange(1, T_odd, 2).astype(np.float64) / float(T_odd)
+    with pytest.raises(ValueError, match="uniform periodic grid"):
+        tp.synthesize_fourier_sym_nyquist(x_odd, tau_q_odd, tau_obs=tau_obs_odd)
+
+    T_even = 20
+    t_obs_even = np.arange(0, T_even, 2)
+    tau_obs_even = t_obs_even.astype(np.float64) / float(T_even)
+    assert tp.is_uniform_periodic_grid(tau_obs_even)
+    x_even = (
+        rng.normal(size=(2, 3, t_obs_even.size))
+        + 1j * rng.normal(size=(2, 3, t_obs_even.size))
+    ).astype(np.complex128)
+    tau_q_even = np.arange(1, T_even, 2).astype(np.float64) / float(T_even)
+    out = tp.synthesize_fourier_sym_nyquist(
+        x_even, tau_q_even, tau_obs=tau_obs_even
+    )
+    assert out.shape == (2, 3, tau_q_even.size)
+    assert np.isfinite(out).all()
 
 
 def test_leave50_zero_leakage():
