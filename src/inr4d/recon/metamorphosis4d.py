@@ -1292,11 +1292,17 @@ def simulate_observed_slices_zero_leakage(
         x_t = torch.as_tensor(
             x_gt_frames, dtype=torch.complex64, device=torch.device(device)
         )
-        k_clean = fft2c_torch(
-            s_t.unsqueeze(-1) * x_t.unsqueeze(0), dims=(-3, -2)
-        ).detach().cpu().numpy()
-        k_full = k_clean.astype(np.complex64, copy=True)
+        k_full = np.empty((n_coils, H, W, T_obs), dtype=np.complex64)
         for j in range(T_obs):
+            k_clean_j = (
+                fft2c_torch(
+                    s_t * x_t[:, :, j].unsqueeze(0), dims=(-2, -1)
+                )
+                .detach()
+                .cpu()
+                .numpy()
+                .astype(np.complex64, copy=False)
+            )
             t_global = int(t_idx[j])
             noise_rng = np.random.default_rng(
                 int(base_seed) + 100003 * z + 997 * t_global
@@ -1313,7 +1319,7 @@ def simulate_observed_slices_zero_leakage(
             else:
                 noise = z_iid
             k_full[:, :, :, j] = (
-                k_clean[:, :, :, j] + noise.astype(np.complex64)
+                k_clean_j + noise.astype(np.complex64)
             ).astype(np.complex64)
 
         # Frozen make_vista_kt_mask has no seed argument: build the full-T
