@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import gc
 import hashlib
+import io
 import json
 import math
 import os
@@ -180,9 +181,24 @@ def _discover_acdc_all_test(acdc_dir: Path) -> list[str]:
 
 def _atomic_npz(target: Path, **arrays):
     target.parent.mkdir(exist_ok=True)
-    with target.with_suffix(".part").open("wb") as f:
+    # Hash the compressed payload in memory so Drive need not re-read it.
+    with io.BytesIO() as f:
         np.savez_compressed(f, **arrays)
+        payload = f.getvalue()
+    target.with_suffix(".part").write_bytes(payload)
     os.replace(target.with_suffix(".part"), target)
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _saved_outputs_match(out_dir, patient, records):
+    if len(records) != 1 or records[0].get("patient") != patient or not records[0].get("methods"):
+        return False
+    hashes = records[0].get("artifact_sha256", {})
+    for folder in ("masks", "profiles"):
+        path = out_dir / folder / (patient + ".npz")
+        if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != hashes.get(folder):
+            return False
+    return True
 
 
 def _atomic_write_json(path: Path, payload: dict) -> None:
@@ -610,7 +626,7 @@ def _segmentation_context(ctx, observed):
     """Freeze one intensity scale per input stack before synthesizing z or t."""
     if ctx is None or ctx.get("seg_normalization", "volume") == "volume":
         return ctx
-    anchor = np.asarray(np.abs(observed) if np.iscomplexobj(observed) else observed, dtype=np.float32)
+    anchor = np.abs(observed) if np.iscomplexobj(observed) else np.asarray(observed)
     stats = (float(anchor.mean(dtype=np.float64)), max(float(anchor.std(dtype=np.float64)), 1e-8))
     return dict(ctx, normalization_stats=stats)
 
@@ -811,7 +827,9 @@ def _paired_comparisons(records: list[dict]) -> dict:
         by_key.setdefault(key, []).append(rec)
     out: dict[str, dict] = {}
     for (mode, holdout), recs in by_key.items():
-        if mode == "multicoil_R8x":
+        if mode == "multicoil_R8x" and "metamorphosis_magnitude_index" in recs[0]["methods"]:
+            pairs = (("metamorphosis_magnitude_physical", "metamorphosis_magnitude_index"),)
+        elif mode == "multicoil_R8x":
             pairs = (
                 ("gauge_metamorphosis_4d", "linear_z_mag"),
                 ("gauge_svf_4d", "linear_z_mag"),
@@ -1147,7 +1165,12 @@ def _reconstruct_multicoil_observed(
     sim_slices: list[dict], device: str, *, tau_obs=None,
 ) -> np.ndarray:
     """Reconstruct each observed slice with frozen physics/LLR stack."""
-    xs = []
+    return _reconstruct_grids(sim_slices, device, {"single": tau_obs})["single"]
+
+
+def _reconstruct_grids(sim_slices, device, grids, *, diagnostics=None):
+    """Share exactly the same calibration, pilot and sampled data across clocks."""
+    xs = {key: [] for key in grids}
     for item in sorted(sim_slices, key=lambda d: d["z_idx"]):
         k_under = item["k_under"]
         mask = item["mask"]
@@ -1171,22 +1194,95 @@ def _reconstruct_multicoil_observed(
             seed=0,
         )["reconstructed"]
         args = (k_w, mask, smaps, pilot, noise_var)
-        if tau_obs is None:
-            solution = harmonic_sense(*args, device=device)
-        else:
-            solution = harmonic_sense_at_phases(*args, tau_obs=tau_obs, device=device)
-        x_hat = solution["reconstructed"]
         c_dim, h_dim, w_dim = smaps.shape
         s_unw = np.linalg.solve(
             w_mat.astype(np.complex128),
             smaps.reshape(c_dim, -1).astype(np.complex128),
         ).reshape(c_dim, h_dim, w_dim)
         gain = np.sqrt(np.sum(np.abs(s_unw) ** 2, axis=0)).astype(np.float32)
-        x_hat = (np.asarray(x_hat) * gain[..., None]).astype(np.complex64)
-        if not np.isfinite(x_hat).all():
-            raise FloatingPointError("Nonfinite multicoil reconstruction")
-        xs.append(x_hat)
-    return np.stack(xs, axis=2).astype(np.complex64)
+        for key, tau_obs in grids.items():
+            if tau_obs is None:
+                solution = harmonic_sense(*args, device=device)
+            else:
+                solution = harmonic_sense_at_phases(*args, tau_obs=tau_obs, device=device)
+            if diagnostics is not None:
+                diagnostics.setdefault(key, []).append({
+                    "z_idx": int(item["z_idx"]),
+                    "iterations": solution["iterations"],
+                    "relative_normal_residual": solution["relative_residual"],
+                })
+            x_hat = (np.asarray(solution["reconstructed"]) * gain[..., None]).astype(np.complex64)
+            if not np.isfinite(x_hat).all():
+                raise FloatingPointError("Nonfinite multicoil reconstruction")
+            xs[key].append(x_hat)
+    return {key: np.stack(values, axis=2) for key, values in xs.items()}
+
+
+def _joint_methods(x_obs, vol, spacing, z_obs_idx, z_hid_idx, t_obs_idx, t_hid_idx,
+                   methods, steps, device, roi, clinical_ctx):
+    """Evaluate one reconstruction against the same four coordinate subsets."""
+    D, T = vol.shape[2:]
+    sz = float(spacing[2])
+    tau_all = np.arange(T, dtype=np.float64) / T
+    tau_obs = tau_all[t_obs_idx]
+    entries = {}
+    x_full = synthesize_cubic_periodic(x_obs, tau_obs, tau_all)
+    z_obs_mm = z_obs_idx.astype(np.float64) * sz
+    z_hid_mm = z_hid_idx.astype(np.float64) * sz
+    gt_full = np.abs(vol).astype(np.float32)
+    gt_zobs = gt_full[:, :, z_obs_idx, :]
+    gt_zhid = gt_full[:, :, z_hid_idx, :]
+    pred_zobs_full = np.abs(x_full).astype(np.float32)
+    joint_ctx = _segmentation_context(clinical_ctx, x_obs)
+    q_zobs_tobs = _metrics_dict(
+        pred_zobs_full[:, :, :, t_obs_idx],
+        gt_zobs[:, :, :, t_obs_idx],
+        roi,
+    )
+    q_zobs_thid = _metrics_dict(
+        pred_zobs_full[:, :, :, t_hid_idx],
+        gt_zobs[:, :, :, t_hid_idx],
+        roi,
+    )
+    for name, method, align in methods:
+        res = synthesize_volume_4d(
+            x_full, z_obs_mm, z_hid_mm,
+            (float(spacing[1]), float(spacing[0])),
+            method=method, align_stack=bool(align),
+            steps=tuple(steps), device=device,
+        )
+        synth_full = np.asarray(res["synthesized"])
+        if not np.isfinite(synth_full).all():
+            raise FloatingPointError(f"Nonfinite synthesis for {name}")
+        pred_zhid = np.abs(synth_full).astype(np.float32)
+        q_zhid_tobs = _metrics_dict(
+            pred_zhid[:, :, :, t_obs_idx],
+            gt_zhid[:, :, :, t_obs_idx],
+            roi,
+        )
+        q_zhid_thid = _metrics_dict(
+            pred_zhid[:, :, :, t_hid_idx],
+            gt_zhid[:, :, :, t_hid_idx],
+            roi,
+        )
+        entry = dict(q_zhid_thid)
+        entry["quad_zobs_tobs"] = q_zobs_tobs
+        entry["quad_zobs_thid"] = q_zobs_thid
+        entry["quad_zhid_tobs"] = q_zhid_tobs
+        entry["quad_zhid_thid"] = q_zhid_thid
+        entry.update(_diag_block(res))
+        if joint_ctx is not None:
+            vol_hat = _assemble_full_volume(
+                pred_zobs_full, z_obs_idx, pred_zhid, z_hid_idx, D
+            )
+            joint_ctx["mask_key"] = name
+            entry.update(
+                _clinical_eval_volume(
+                    vol_hat, z_obs_idx, z_hid_idx, joint_ctx
+                )
+            )
+        entries[name] = entry
+    return entries
 
 
 def evaluate_multicoil(
@@ -1206,11 +1302,11 @@ def evaluate_multicoil(
     dataset: str = "acdc",
     phase_grid: str = "physical",
 ) -> list[dict]:
-    if phase_grid not in ("index", "physical"):
+    if phase_grid not in ("index", "physical", "paired"):
         raise ValueError("Unknown harmonic phase grid")
     H, W, D, T = vol.shape
-    sz = float(spacing[2])
-    tau_all = np.arange(T).astype(np.float64) / float(T)
+    if phase_grid == "paired" and (holdouts != ["joint_spatiotemporal"] or T % 2 == 0):
+        raise ValueError("Paired clock pilot requires joint holdout and an odd frame count")
     methods = _method_specs(True, include_aligned)
     if clinical_ctx and clinical_ctx.get("core"):
         methods = tuple(spec for spec in methods if spec[0] in CORE_METHODS)
@@ -1303,72 +1399,32 @@ def evaluate_multicoil(
             nonuniform = phase_grid == "physical" and T % 2 == 1
             row["harmonic_grid"] = "nonuniform" if nonuniform else "fft"
             row["tau_obs"] = tau_obs.tolist()
-            if nonuniform:
-                x_obs = _reconstruct_multicoil_observed(sim, device, tau_obs=tau_obs)
+            if phase_grid == "paired":
+                row["harmonic_grid"] = "paired"
+                row["solver_diagnostics"] = {}
+                grids = _reconstruct_grids(
+                    sim, device, {"index": None, "physical": tau_obs},
+                    diagnostics=row["solver_diagnostics"],
+                )
+            elif nonuniform:
+                grids = {"": _reconstruct_multicoil_observed(sim, device, tau_obs=tau_obs)}
             else:
-                x_obs = _reconstruct_multicoil_observed(sim, device)
-            x_full = synthesize_cubic_periodic(x_obs, tau_obs, tau_all)
-            z_obs_mm = z_obs_idx.astype(np.float64) * sz
-            z_hid_mm = z_hid_idx.astype(np.float64) * sz
-            gt_full = np.abs(vol).astype(np.float32)
-            gt_zobs = gt_full[:, :, z_obs_idx, :]
-            gt_zhid = gt_full[:, :, z_hid_idx, :]
-            pred_zobs_full = np.abs(x_full).astype(np.float32)
-            joint_ctx = _segmentation_context(clinical_ctx, x_obs)
-            for name, method, align in methods:
-                res = synthesize_volume_4d(
-                    x_full, z_obs_mm, z_hid_mm,
-                    (float(spacing[1]), float(spacing[0])),
-                    method=method, align_stack=bool(align),
-                    steps=tuple(steps), device=device,
-                )
-                synth_full = np.asarray(res["synthesized"])
-                if not np.isfinite(synth_full).all():
-                    raise FloatingPointError(f"Nonfinite synthesis for {name}")
-                pred_zhid = np.abs(synth_full).astype(np.float32)
-                q_zobs_tobs = _metrics_dict(
-                    pred_zobs_full[:, :, :, t_obs_idx],
-                    gt_zobs[:, :, :, t_obs_idx],
-                    roi,
-                )
-                q_zobs_thid = _metrics_dict(
-                    pred_zobs_full[:, :, :, t_hid_idx],
-                    gt_zobs[:, :, :, t_hid_idx],
-                    roi,
-                )
-                q_zhid_tobs = _metrics_dict(
-                    pred_zhid[:, :, :, t_obs_idx],
-                    gt_zhid[:, :, :, t_obs_idx],
-                    roi,
-                )
-                q_zhid_thid = _metrics_dict(
-                    pred_zhid[:, :, :, t_hid_idx],
-                    gt_zhid[:, :, :, t_hid_idx],
-                    roi,
-                )
-                entry = dict(q_zhid_thid)
-                entry["quad_zobs_tobs"] = q_zobs_tobs
-                entry["quad_zobs_thid"] = q_zobs_thid
-                entry["quad_zhid_tobs"] = q_zhid_tobs
-                entry["quad_zhid_thid"] = q_zhid_thid
-                entry.update(_diag_block(res))
-                if joint_ctx is not None:
-                    vol_hat = _assemble_full_volume(
-                        pred_zobs_full, z_obs_idx, pred_zhid, z_hid_idx, D
-                    )
-                    joint_ctx["mask_key"] = name
-                    entry.update(
-                        _clinical_eval_volume(
-                            vol_hat, z_obs_idx, z_hid_idx, joint_ctx
-                        )
-                    )
-                row["methods"][name] = entry
+                grids = {"": _reconstruct_multicoil_observed(sim, device)}
+            mean_kspace_r_eff = float(np.mean([s["r_eff"] for s in sim]))
+            del sim
+            for clock, observed in grids.items():
+                specs = methods
+                if clock:
+                    specs = ((f"metamorphosis_magnitude_{clock}", "metamorphosis_magnitude", False),)
+                row["methods"].update(_joint_methods(
+                    observed, vol, spacing, z_obs_idx, z_hid_idx, t_obs_idx, t_hid_idx,
+                    specs, steps, device, roi, clinical_ctx,
+                ))
             row["z_obs_idx"] = z_obs_idx.tolist()
             row["z_hid_idx"] = z_hid_idx.tolist()
             row["t_hid_idx"] = t_hid_idx.tolist()
             obs_slice_frac = float(len(z_obs_idx) / D)
             obs_phase_frac = float(len(t_obs_idx) / T)
-            mean_kspace_r_eff = float(np.mean([s["r_eff"] for s in sim]))
         else:
             raise ValueError(f"Unknown holdout {holdout!r}")
         row["obs_slice_frac"] = float(obs_slice_frac)
@@ -1626,7 +1682,7 @@ def run(args) -> dict:
     if seg_norm not in ("observed", "volume"):
         raise ValueError("Unknown segmentation normalization")
     phase_grid = getattr(args, "phase_grid", "physical")
-    if phase_grid not in ("physical", "index"):
+    if phase_grid not in ("physical", "index", "paired"):
         raise ValueError("Unknown harmonic phase grid")
     core = bool(getattr(args, "core", False))
     save_masks = bool(getattr(args, "save_masks", False))
@@ -1660,6 +1716,10 @@ def run(args) -> dict:
     if max_minutes < 0:
         raise ValueError("--max-minutes must be >= 0")
 
+    if phase_grid == "paired" and (
+        core or include_aligned or modes != ["multicoil_R8x"] or holdouts != ["joint_spatiotemporal"]
+    ):
+        raise ValueError("Paired clock pilot requires multicoil_R8x joint only, without --core or --include-aligned")
     if core and (not clinical or modes != ["multicoil_R8x"] or include_aligned):
         raise ValueError("--core requires clinical multicoil_R8x without aligned variants")
     if save_masks and (not clinical or len(modes) != 1 or len(holdouts) != 1 or "temporal_only" in holdouts):
@@ -1820,6 +1880,11 @@ def run(args) -> dict:
             for k, v in prev.get("by_patient", {}).items()
             if str(k) in set(patients)
         }
+        if save_masks:
+            for pid in list(by_patient):
+                if not _saved_outputs_match(out_dir, pid, by_patient[pid]):
+                    print(f"[4A.3] Incomplete masks or profiles for {pid}, recomputing", flush=True)
+                    del by_patient[pid]
         print(
             f"[4A.3] Resumed {len(by_patient)}/{len(patients)} patients "
             f"from {ckpt_path}",
@@ -1843,9 +1908,6 @@ def run(args) -> dict:
             },
         )
 
-    if save_masks:
-        by_patient = {k: v for k, v in by_patient.items()
-                      if all((out_dir / sub / (k + ".npz")).is_file() for sub in ("masks", "profiles"))}
     if dataset == "mnms" and per_vendor == 20 and len(tasks) == 80:
         # Round robin across four vendor blocks without changing report order.
         tasks = [tasks[i + j] for i in range(20) for j in range(0, 80, 20)]
@@ -1983,12 +2045,16 @@ def run(args) -> dict:
                 if set(profiles) != set(cache) | {"control"}:
                     raise ValueError("Incomplete full-cycle profile set")
                 common = dict(spacing_yxz=spacing, z_hidden=patient_records[0]["z_hid_idx"])
-                _atomic_npz(out_dir / "profiles" / (patient + ".npz"), **profiles, **common,
-                            classes=STRUCTURES)
-                _atomic_npz(out_dir / "masks" / (patient + ".npz"), **cache, **common,
-                            gt=np.stack([lab_ed_gt, lab_es_gt], axis=-1).astype(np.uint8),
-                            control=clinical_ctx["control_pred"][..., [ed_idx, es_idx]].astype(np.uint8),
-                            frames=[ed_idx, es_idx])
+                profile_sha = _atomic_npz(
+                    out_dir / "profiles" / (patient + ".npz"), **profiles, **common, classes=STRUCTURES
+                )
+                mask_sha = _atomic_npz(
+                    out_dir / "masks" / (patient + ".npz"), **cache, **common,
+                    gt=np.stack([lab_ed_gt, lab_es_gt], axis=-1).astype(np.uint8),
+                    control=clinical_ctx["control_pred"][..., [ed_idx, es_idx]].astype(np.uint8),
+                    frames=[ed_idx, es_idx],
+                )
+                patient_records[0]["artifact_sha256"] = {"profiles": profile_sha, "masks": mask_sha}
         by_patient[patient] = patient_records
         _save_ckpt()
         n = len(by_patient)
@@ -2034,8 +2100,8 @@ def main():
     parser.add_argument("--per-vendor", type=int, default=20)
     parser.add_argument("--seg-normalization", choices=("observed", "volume"), default="observed",
                         help="Anchor segmentation to observed inputs or use the original volume z-score")
-    parser.add_argument("--phase-grid", choices=("physical", "index"), default="physical",
-                        help="Use actual observed phases or reproduce the 4A.3.1 FFT ablation")
+    parser.add_argument("--phase-grid", choices=("physical", "index", "paired"), default="physical",
+                        help="Observed times, 4A.3.1 FFT, or both with Metamorphosis magnitude only")
     parser.add_argument("--core", action="store_true")
     parser.add_argument("--save-masks", action="store_true")
     parser.add_argument("--clinical", action="store_true")
