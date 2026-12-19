@@ -118,6 +118,7 @@ SOURCE_SHA_FILES = (
     "src/inr4d/evaluation/geometry.py",
     "src/inr4d/recon/stein_gd.py",
     "src/inr4d/recon/metamorphosis4d.py",
+    "src/inr4d/recon/cell_geometry.py",
     "src/inr4d/recon/phase4a_temporal.py",
     "src/inr4d/recon/harmonic_sense.py",
     "src/inr4d/recon/harmonic_grid.py",
@@ -343,6 +344,8 @@ def _diag_block(res: dict) -> dict:
         "inv_cons_mean_mm": float(s["mean_inv_cons_mean_mm"]),
         "inv_cons_max_mm": float(s["max_inv_cons_max_mm"]),
         "pair_diagnostics": res["pair_diagnostics"],
+        **({"query_geometry": res["query_geometry"], "query_diagnostics": res["query_diagnostics"]}
+           if res.get("query_geometry") else {}),
     }
 
 
@@ -930,6 +933,7 @@ def _synthesize_spatial_methods(
     complex_input: bool,
     t_hid_idx: np.ndarray | None = None,
     full_D: int | None = None,
+    cell_policy: str = "repair",
     clinical_ctx: dict | None = None,
 ) -> dict:
     clinical_ctx = _segmentation_context(clinical_ctx, vol_obs)
@@ -944,7 +948,7 @@ def _synthesize_spatial_methods(
             z_hid_mm,
             (float(sx), float(sy)),
             method=method,
-            align_stack=bool(align),
+            align_stack=bool(align), cell_policy=cell_policy,
             steps=tuple(steps),
             device=device,
         )
@@ -997,6 +1001,7 @@ def evaluate_magnitude(
     roi: tuple[int, int, int, int],
     pathology: str = "-",
     include_aligned: bool = False,
+    cell_policy: str = "repair",
     clinical_ctx: dict | None = None,
     vendor: str = "Siemens",
     centre: str = "Dijon",
@@ -1059,7 +1064,7 @@ def evaluate_magnitude(
                 vol_obs, z_obs_idx, z_hid_idx, spacing,
                 roi=roi, gt_hidden=gt_hidden, methods=methods,
                 steps=steps, device=device, complex_input=False,
-                t_hid_idx=t_hid_idx, full_D=D, clinical_ctx=clinical_ctx,
+                t_hid_idx=t_hid_idx, full_D=D, clinical_ctx=clinical_ctx, cell_policy=cell_policy,
             )
             row["z_obs_idx"] = z_obs_idx.tolist()
             row["z_hid_idx"] = z_hid_idx.tolist()
@@ -1091,7 +1096,7 @@ def evaluate_magnitude(
                 res = synthesize_volume_4d(
                     vol_obs_t, z_obs_mm, z_hid_mm,
                     (float(spacing[1]), float(spacing[0])),
-                    method=method, align_stack=bool(align),
+                    method=method, align_stack=bool(align), cell_policy=cell_policy,
                     steps=tuple(steps), device=device,
                 )
                 synth_full = np.real(
@@ -1224,7 +1229,7 @@ def _reconstruct_grids(sim_slices, device, grids, *, diagnostics=None):
 
 
 def _joint_methods(x_obs, vol, spacing, z_obs_idx, z_hid_idx, t_obs_idx, t_hid_idx,
-                   methods, steps, device, roi, clinical_ctx):
+                   methods, steps, device, roi, clinical_ctx, *, cell_policy="repair"):
     """Evaluate one reconstruction against the same four coordinate subsets."""
     D, T = vol.shape[2:]
     sz = float(spacing[2])
@@ -1253,7 +1258,7 @@ def _joint_methods(x_obs, vol, spacing, z_obs_idx, z_hid_idx, t_obs_idx, t_hid_i
         res = synthesize_volume_4d(
             x_full, z_obs_mm, z_hid_mm,
             (float(spacing[1]), float(spacing[0])),
-            method=method, align_stack=bool(align),
+            method=method, align_stack=bool(align), cell_policy=cell_policy,
             steps=tuple(steps), device=device,
         )
         synth_full = np.asarray(res["synthesized"])
@@ -1301,6 +1306,7 @@ def evaluate_multicoil(
     roi: tuple[int, int, int, int],
     pathology: str = "-",
     include_aligned: bool = False,
+    cell_policy: str = "repair",
     clinical_ctx: dict | None = None,
     vendor: str = "Siemens",
     centre: str = "Dijon",
@@ -1369,7 +1375,7 @@ def evaluate_multicoil(
                 x_obs, z_obs_idx, z_hid_idx, spacing,
                 roi=roi, gt_hidden=gt_hidden, methods=methods,
                 steps=steps, device=device, complex_input=True,
-                t_hid_idx=t_hid_idx, full_D=D, clinical_ctx=clinical_ctx,
+                t_hid_idx=t_hid_idx, full_D=D, clinical_ctx=clinical_ctx, cell_policy=cell_policy,
             )
             row["z_obs_idx"] = z_obs_idx.tolist()
             row["z_hid_idx"] = z_hid_idx.tolist()
@@ -1423,7 +1429,7 @@ def evaluate_multicoil(
                     specs = ((f"metamorphosis_magnitude_{clock}", "metamorphosis_magnitude", False),)
                 row["methods"].update(_joint_methods(
                     observed, vol, spacing, z_obs_idx, z_hid_idx, t_obs_idx, t_hid_idx,
-                    specs, steps, device, roi, clinical_ctx,
+                    specs, steps, device, roi, clinical_ctx, cell_policy=cell_policy,
                 ))
             row["z_obs_idx"] = z_obs_idx.tolist()
             row["z_hid_idx"] = z_hid_idx.tolist()
@@ -1509,6 +1515,20 @@ def _summarise(records: list[dict]) -> dict:
     for (mode, holdout), methods in nested.items():
         for name, blocks in methods.items():
             for bkey, metric_vals in blocks.items():
+                if bkey == "query_geometry":
+                    # Counts pool over patients. Preserve worst cases for the bounds.
+                    geom = {}
+                    for mk, mv in metric_vals.items():
+                        if len(mv) != totals[((mode, holdout), name)]:
+                            raise ValueError("Missing geometry diagnostics")
+                        if mk in ("query_min_det_before", "query_min_det_after"):
+                            geom[mk] = min(mv)
+                        elif mk == "query_max_shift_mm":
+                            geom[mk] = max(mv)
+                        else:
+                            geom[mk] = int(sum(mv))
+                    out[mode][holdout][name][bkey] = geom
+                    continue
                 out[mode][holdout][name][bkey] = {
                     mk: float(np.mean(mv)) if mv else None
                     for mk, mv in metric_vals.items()
@@ -1544,9 +1564,14 @@ def _summarise(records: list[dict]) -> dict:
 
 def _markdown(payload: dict) -> str:
     prov = payload.get("provenance", {})
-    lines = [f"# Phase {payload.get('stage', '4A.3.2')} Development Report — Physical 4D Volume Synthesis", "",
-             f"Harmonic grid: {prov.get('phase_grid', 'index')}. "
-             f"Segmentation normalization: {prov.get('seg_normalization', 'volume')}.", ""]
+    lines = [
+        f"# Phase {payload.get('stage', '4A.3.2')} Development Report — Physical 4D Volume Synthesis", "",
+        (
+            f"Harmonic grid: {prov.get('phase_grid', 'index')}. "
+            f"Segmentation normalization: {prov.get('seg_normalization', 'volume')}. "
+            f"Cell policy: {prov.get('cell_policy', 'legacy')}."
+        ), "",
+    ]
     summary = payload["summary"]
 
     def _paired_table(metric: str, comps: dict, title: str) -> None:
@@ -1584,7 +1609,7 @@ def _markdown(payload: dict) -> str:
             lines += [
                 f"### {holdout} (mean over patients)",
                 "",
-                "| Method | psnr_full | psnr_roi | ssim_roi | hfen_roi | transport_energy | source_energy | transport_explained_frac | source_ratio | min_det_j | std_det_j | folding_frac | log_det_j_mean_abs | log_det_j_p99_abs | extreme_deform_frac | inv_cons_mean_mm | inv_cons_max_mm |",
+                "| Method | psnr_full | psnr_roi | ssim_roi | hfen_roi | transport_energy | source_energy | transport_explained_frac | source_ratio | midpoint min_det_j | std_det_j | midpoint folding_frac | log_det_j_mean_abs | log_det_j_p99_abs | extreme_deform_frac | inv_cons_mean_mm | inv_cons_max_mm |",
                 "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
             ]
             for name, m in table.items():
@@ -1604,6 +1629,32 @@ def _markdown(payload: dict) -> str:
                     f"{g('inv_cons_max_mm'):.4f} |"
                 )
             lines.append("")
+
+            if any("query_geometry" in m for m in table.values()):
+                lines += [
+                    (
+                        "Local orientation of sampled pullbacks before image border extension. "
+                        "Counts pool both maps at every requested slice. Bounds are worst cases. "
+                        "The fit diagnostics above refer to the original half-way maps."
+                    ),
+                    "",
+                    (
+                        "| Method | Cells | Nonpositive before | Nonpositive after | "
+                        "Min det before | Min det after | Changed nodes | Max shift mm | "
+                        "Queries with reduced velocity |"
+                    ),
+                    "|---|" + "---:|" * 8,
+                ]
+                for name, m in table.items():
+                    geo = m.get("query_geometry")
+                    if geo:
+                        lines.append(
+                            f"| {name} | {geo['query_cells']} | {geo['query_nonpositive_before']} | "
+                            f"{geo['query_nonpositive_after']} | {geo['query_min_det_before']:.7g} | "
+                            f"{geo['query_min_det_after']:.7g} | {geo['query_changed_nodes']} | "
+                            f"{geo['query_max_shift_mm']:.5g} | {geo['query_velocity_backtracks']} |"
+                        )
+                lines.append("")
 
             has_clinical = any(
                 "mean_dice_3d" in m for m in table.values()
@@ -1710,6 +1761,9 @@ CORE_METHODS = ("linear_z_mag", "svf_magnitude", "metamorphosis_magnitude",
 
 
 def run(args) -> dict:
+    cell_policy = getattr(args, "cell_policy", "repair")
+    if cell_policy not in ("repair", "audit"):
+        raise ValueError("Unknown cell policy")
     seg_norm = getattr(args, "seg_normalization", "observed")
     if seg_norm not in ("observed", "volume"):
         raise ValueError("Unknown segmentation normalization")
@@ -1853,10 +1907,12 @@ def run(args) -> dict:
         "patients": patients,
     }
     provenance["phase_grid"] = phase_grid
+    provenance["cell_policy"] = cell_policy
     if clinical:
         provenance.update(core=core, save_masks=save_masks, seg_normalization=seg_norm,
                           weights_sha256=hashlib.sha256(Path(ckpt).read_bytes()).hexdigest())
     cfg = {
+        "cell_policy": cell_policy,
         "phase_grid": phase_grid,
         "seg_normalization": seg_norm,
         "dataset": dataset,
@@ -1904,7 +1960,7 @@ def run(args) -> dict:
                     f"{prev_prov.get(key)!r} != {provenance[key]!r}; "
                     "start a fresh run directory or pass matching commit"
                 )
-        for key in ("core", "save_masks", "weights_sha256", "phase_grid", "seg_normalization"):
+        for key in ("core", "save_masks", "weights_sha256", "phase_grid", "seg_normalization", "cell_policy"):
             if prev_prov.get(key) != provenance.get(key):
                 raise ValueError(f"Resume mismatch for {key}")
         by_patient = {
@@ -1932,7 +1988,7 @@ def run(args) -> dict:
         _atomic_write_json(
             ckpt_path,
             {
-                "stage": "4A.3.2",
+                "stage": "4A.3.5",
                 "config": cfg,
                 "provenance": provenance,
                 "by_patient": by_patient,
@@ -2040,7 +2096,7 @@ def run(args) -> dict:
         if "magnitude" in modes:
             patient_records += evaluate_magnitude(
                 patient, patient_dir, vol, spacing, affine,
-                holdouts=holdouts, steps=steps, device=device, roi=roi,
+                holdouts=holdouts, steps=steps, device=device, roi=roi, cell_policy=cell_policy,
                 pathology=pathology, include_aligned=include_aligned,
                 clinical_ctx=clinical_ctx,
                 vendor=str(task["vendor"]),
@@ -2050,7 +2106,7 @@ def run(args) -> dict:
         if "multicoil_R8x" in modes:
             patient_records += evaluate_multicoil(
                 patient, vol, spacing, phase_grid=phase_grid,
-                holdouts=holdouts, steps=steps, device=device, roi=roi,
+                holdouts=holdouts, steps=steps, device=device, roi=roi, cell_policy=cell_policy,
                 pathology=pathology, include_aligned=include_aligned,
                 clinical_ctx=clinical_ctx,
                 vendor=str(task["vendor"]),
@@ -2101,7 +2157,7 @@ def run(args) -> dict:
     for pid in patients:
         records += by_patient.get(pid, [])
     payload = {
-        "stage": "4A.3.2",
+        "stage": "4A.3.5",
         "dataset": dataset,
         "clinical": clinical,
         "include_aligned": include_aligned,
@@ -2134,6 +2190,8 @@ def main():
                         help="Anchor segmentation to observed inputs or use the original volume z-score")
     parser.add_argument("--phase-grid", choices=("physical", "index", "paired"), default="physical",
                         help="Observed times, 4A.3.1 FFT, or both with Metamorphosis magnitude only")
+    parser.add_argument("--cell-policy", choices=("repair", "audit"), default="repair",
+                        help="Check actual interpolation maps and repair local inversions or only report them")
     parser.add_argument("--core", action="store_true")
     parser.add_argument("--save-masks", action="store_true")
     parser.add_argument("--clinical", action="store_true")
@@ -2143,7 +2201,7 @@ def main():
     parser.add_argument("--allow-acdc-train-overlap", action="store_true")
     parser.add_argument("--include-aligned", action="store_true")
     parser.add_argument("--patients", default=DEFAULT_PATIENTS)
-    parser.add_argument("--out-dir", type=Path, default=Path("results/phase4a_dev_4a32"))
+    parser.add_argument("--out-dir", type=Path, default=Path("results/phase4a_dev_4a35"))
     parser.add_argument("--modes", default=DEFAULT_MODES)
     parser.add_argument("--holdouts", default=DEFAULT_HOLDOUTS)
     parser.add_argument("--device", default="cpu")

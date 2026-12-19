@@ -26,6 +26,7 @@ from scipy.interpolate import CubicSpline, make_interp_spline
 from scipy.ndimage import gaussian_filter
 from skimage.registration import phase_cross_correlation
 
+from inr4d.recon.cell_geometry import checked_pullbacks, sampling_grid, summarize_cells
 from inr4d.recon.multicoil import (
     _build_coil_noise_cov,
     fft2c_torch,
@@ -58,15 +59,7 @@ def warp_2dt_mm(
             f"Expected img [H,W,T] and disp [2,H,W], got {tuple(img.shape)} "
             f"{tuple(disp_mm.shape)}"
         )
-    sx, sy = float(spacing_xy[0]), float(spacing_xy[1])
-    H, W, _ = img.shape
-    dr = img.real.dtype
-    ys = torch.linspace(-1.0, 1.0, H, device=img.device, dtype=dr)
-    xs = torch.linspace(-1.0, 1.0, W, device=img.device, dtype=dr)
-    grid_y, grid_x = torch.meshgrid(ys, xs, indexing="ij")
-    dy_norm = 2.0 * disp_mm[0] / max((H - 1) * sy, 1e-6)
-    dx_norm = 2.0 * disp_mm[1] / max((W - 1) * sx, 1e-6)
-    grid = torch.stack([grid_x + dx_norm, grid_y + dy_norm], dim=-1).unsqueeze(0)
+    grid = sampling_grid(disp_mm, spacing_xy)
 
     def _sample(channels_hwt: torch.Tensor) -> torch.Tensor:
         inp = channels_hwt.permute(2, 0, 1).unsqueeze(0)
@@ -806,13 +799,17 @@ def fit_pair_metamorphosis(
 
 
 def _synthesize_pair_at_alpha(
-    pair_result: dict, x0: torch.Tensor, x1: torch.Tensor, alpha: float
+    pair_result: dict, x0: torch.Tensor, x1: torch.Tensor, alpha: float,
+    *, cell_policy: str = "repair", diagnostics: dict | None = None,
 ) -> torch.Tensor:
     alpha = float(alpha)
     spacing_xy = pair_result["spacing_xy"]
     v_mm = pair_result["v_mm"].to(device=x0.device, dtype=x0.real.dtype)
-    u_0 = integrate_svf_mm(v_mm, -alpha, spacing_xy)
-    u_1 = integrate_svf_mm(v_mm, 1.0 - alpha, spacing_xy)
+    (u_0, u_1), report = checked_pullbacks(
+        v_mm, alpha, spacing_xy, integrate_svf_mm, policy=cell_policy
+    )
+    if diagnostics is not None:
+        diagnostics.update(report)
     w0 = warp_2dt_mm(x0, u_0, spacing_xy)
     w1 = warp_2dt_mm(x1, u_1, spacing_xy)
     w0_sym, w1_sym, theta_eff = _symmetric_half_angle_frame(
@@ -973,9 +970,17 @@ def synthesize_volume_4d(
     mu_q: float = 2.0,
     rkhs_sigma_mm: float = 4.5,
     steps: tuple[int, ...] = (35, 35),
+    cell_policy: str = "repair",
     device: str | torch.device = "cpu",
 ) -> dict:
-    """Synthesize a 4D volume at arbitrary physical z query coordinates (mm)."""
+    """Synthesize at physical z coordinates. For warped methods, check each map.
+
+    'repair' enforces local orientation before resampling. 'audit' reports
+    the same diagnostics without changing maps, for historical comparisons.
+    Existing fit diagnostics still describe the raw midpoint, not these maps.
+    """
+    if cell_policy not in ("repair", "audit"):
+        raise ValueError("cell_policy must be repair or audit")
     allowed = (
         "linear_z",
         "cubic_bspline_z",
@@ -1013,6 +1018,7 @@ def synthesize_volume_4d(
             z_q,
             spacing_xy,
             method=target,
+            cell_policy=cell_policy,
             align_stack=align_stack,
             lam_v=lam_v,
             lam_q=lam_q,
@@ -1086,6 +1092,7 @@ def synthesize_volume_4d(
 
     pair_cache: dict[tuple[int, int], dict] = {}
     pair_diags: list[dict] = []
+    query_diags: list[dict] = []
     outputs: list[np.ndarray] = []
 
     for zq in z_q:
@@ -1119,7 +1126,11 @@ def synthesize_volume_4d(
         x0 = torch_vol[:, :, lo, :]
         x1 = torch_vol[:, :, hi, :]
         with torch.no_grad():
-            x_q = _synthesize_pair_at_alpha(res, x0, x1, alpha)
+            query = {"z_mm": float(zq), "z_lo_mm": float(z_o[lo]), "z_hi_mm": float(z_o[hi])}
+            x_q = _synthesize_pair_at_alpha(
+                res, x0, x1, alpha, cell_policy=cell_policy, diagnostics=query,
+            )
+            query_diags.append(query)
         outputs.append(x_q.detach().cpu().numpy().astype(out_dtype))
 
     synth = np.stack([o for o in outputs], axis=2) if outputs else np.zeros(
@@ -1134,6 +1145,8 @@ def synthesize_volume_4d(
         "synthesized": synth,
         "pair_diagnostics": pair_diags,
         "summary": _summary_from_diagnostics(pair_diags),
+        "query_geometry": summarize_cells(query_diags),
+        "query_diagnostics": query_diags,
         "align_shifts_mm": shifts_obs,
     }
 

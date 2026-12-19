@@ -132,6 +132,11 @@ def test_full_cycle_profiles_and_provenance(tmp_path, monkeypatch):
         np.testing.assert_array_equal(a["control"], slice_counts(y))
         assert row["prediction_qc"] == profile_qc(a["linear_z"], a["spacing_yxz"], a["z_hidden"])
     assert runner.run(args)["complete"] and len(stats) == 2
+    assert out["provenance"]["cell_policy"] == "repair"
+    args.cell_policy = "audit"
+    with pytest.raises(ValueError, match="cell_policy"):
+        runner.run(args)
+    args.cell_policy = "repair"
     args.seg_normalization = "volume"
     with pytest.raises(ValueError, match="seg_normalization"):
         runner.run(args)
