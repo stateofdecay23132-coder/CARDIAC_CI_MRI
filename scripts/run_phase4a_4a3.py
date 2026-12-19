@@ -50,6 +50,7 @@ from inr4d.models.nnunet2d import (
     load_nnunet_acdc_2d,
     predict_volume_4d_nnunet,
 )
+from inr4d.recon.harmonic_grid import harmonic_sense_at_phases
 from inr4d.recon.harmonic_sense import harmonic_sense
 from inr4d.recon.metamorphosis4d import (
     simulate_observed_slices_zero_leakage,
@@ -116,6 +117,7 @@ SOURCE_SHA_FILES = (
     "src/inr4d/recon/metamorphosis4d.py",
     "src/inr4d/recon/phase4a_temporal.py",
     "src/inr4d/recon/harmonic_sense.py",
+    "src/inr4d/recon/harmonic_grid.py",
     "src/inr4d/recon/multicoil.py",
     "src/inr4d/recon/vamp.py",
     "scripts/run_phase4a_4a3.py",
@@ -1098,7 +1100,7 @@ def evaluate_magnitude(
 
 
 def _reconstruct_multicoil_observed(
-    sim_slices: list[dict], device: str
+    sim_slices: list[dict], device: str, *, tau_obs=None,
 ) -> np.ndarray:
     """Reconstruct each observed slice with frozen physics/LLR stack."""
     xs = []
@@ -1124,9 +1126,12 @@ def _reconstruct_multicoil_observed(
             device=device,
             seed=0,
         )["reconstructed"]
-        x_hat = harmonic_sense(
-            k_w, mask, smaps, pilot, noise_var, device=device
-        )["reconstructed"]
+        args = (k_w, mask, smaps, pilot, noise_var)
+        if tau_obs is None:
+            solution = harmonic_sense(*args, device=device)
+        else:
+            solution = harmonic_sense_at_phases(*args, tau_obs=tau_obs, device=device)
+        x_hat = solution["reconstructed"]
         c_dim, h_dim, w_dim = smaps.shape
         s_unw = np.linalg.solve(
             w_mat.astype(np.complex128),
@@ -1155,7 +1160,10 @@ def evaluate_multicoil(
     vendor: str = "Siemens",
     centre: str = "Dijon",
     dataset: str = "acdc",
+    phase_grid: str = "physical",
 ) -> list[dict]:
+    if phase_grid not in ("index", "physical"):
+        raise ValueError("Unknown harmonic phase grid")
     H, W, D, T = vol.shape
     sz = float(spacing[2])
     tau_all = np.arange(T).astype(np.float64) / float(T)
@@ -1246,8 +1254,15 @@ def evaluate_multicoil(
                 T_full=T,
                 calib_vol=calib_vol,
             )
-            x_obs = _reconstruct_multicoil_observed(sim, device)
             tau_obs = t_obs_idx.astype(np.float64) / float(T)
+            # On the even-index split, only an odd cycle length shortens the wrap gap.
+            nonuniform = phase_grid == "physical" and T % 2 == 1
+            row["harmonic_grid"] = "nonuniform" if nonuniform else "fft"
+            row["tau_obs"] = tau_obs.tolist()
+            if nonuniform:
+                x_obs = _reconstruct_multicoil_observed(sim, device, tau_obs=tau_obs)
+            else:
+                x_obs = _reconstruct_multicoil_observed(sim, device)
             x_full = synthesize_cubic_periodic(x_obs, tau_obs, tau_all)
             z_obs_mm = z_obs_idx.astype(np.float64) * sz
             z_hid_mm = z_hid_idx.astype(np.float64) * sz
@@ -1399,7 +1414,7 @@ def _summarise(records: list[dict]) -> dict:
 
 
 def _markdown(payload: dict) -> str:
-    lines = ["# Phase 4A.3.1 Development Report — Physical 4D Volume Synthesis", ""]
+    lines = ["# Phase 4A.3.2 Development Report — Physical 4D Volume Synthesis", ""]
     summary = payload["summary"]
 
     def _paired_table(metric: str, comps: dict, title: str) -> None:
@@ -1533,6 +1548,9 @@ CORE_METHODS = ("linear_z_mag", "svf_magnitude", "metamorphosis_magnitude",
 
 
 def run(args) -> dict:
+    phase_grid = getattr(args, "phase_grid", "physical")
+    if phase_grid not in ("physical", "index"):
+        raise ValueError("Unknown harmonic phase grid")
     core = bool(getattr(args, "core", False))
     save_masks = bool(getattr(args, "save_masks", False))
     dataset = str(getattr(args, "dataset", "acdc"))
@@ -1665,10 +1683,12 @@ def run(args) -> dict:
         "include_aligned": include_aligned,
         "patients": patients,
     }
+    provenance["phase_grid"] = phase_grid
     if clinical:
         provenance.update(core=core, save_masks=save_masks,
                           weights_sha256=hashlib.sha256(Path(ckpt).read_bytes()).hexdigest())
     cfg = {
+        "phase_grid": phase_grid,
         "dataset": dataset,
         "modes": modes,
         "holdouts": holdouts,
@@ -1714,7 +1734,7 @@ def run(args) -> dict:
                     f"{prev_prov.get(key)!r} != {provenance[key]!r}; "
                     "start a fresh run directory or pass matching commit"
                 )
-        for key in ("core", "save_masks", "weights_sha256"):
+        for key in ("core", "save_masks", "weights_sha256", "phase_grid"):
             if prev_prov.get(key) != provenance.get(key):
                 raise ValueError(f"Resume mismatch for {key}")
         by_patient = {
@@ -1737,7 +1757,7 @@ def run(args) -> dict:
         _atomic_write_json(
             ckpt_path,
             {
-                "stage": "4A.3.1",
+                "stage": "4A.3.2",
                 "config": cfg,
                 "provenance": provenance,
                 "by_patient": by_patient,
@@ -1856,7 +1876,7 @@ def run(args) -> dict:
             )
         if "multicoil_R8x" in modes:
             patient_records += evaluate_multicoil(
-                patient, vol, spacing,
+                patient, vol, spacing, phase_grid=phase_grid,
                 holdouts=holdouts, steps=steps, device=device, roi=roi,
                 pathology=pathology, include_aligned=include_aligned,
                 clinical_ctx=clinical_ctx,
@@ -1902,7 +1922,7 @@ def run(args) -> dict:
     for pid in patients:
         records += by_patient.get(pid, [])
     payload = {
-        "stage": "4A.3.1",
+        "stage": "4A.3.2",
         "dataset": dataset,
         "clinical": clinical,
         "include_aligned": include_aligned,
@@ -1931,6 +1951,8 @@ def main():
     parser.add_argument("--dataset", choices=("acdc", "mnms"), default="acdc")
     parser.add_argument("--mnms-root", type=Path, default=None)
     parser.add_argument("--per-vendor", type=int, default=20)
+    parser.add_argument("--phase-grid", choices=("physical", "index"), default="physical",
+                        help="Use actual observed phases or reproduce the 4A.3.1 FFT ablation")
     parser.add_argument("--core", action="store_true")
     parser.add_argument("--save-masks", action="store_true")
     parser.add_argument("--clinical", action="store_true")
@@ -1940,7 +1962,7 @@ def main():
     parser.add_argument("--allow-acdc-train-overlap", action="store_true")
     parser.add_argument("--include-aligned", action="store_true")
     parser.add_argument("--patients", default=DEFAULT_PATIENTS)
-    parser.add_argument("--out-dir", type=Path, default=Path("results/phase4a_dev_4a3"))
+    parser.add_argument("--out-dir", type=Path, default=Path("results/phase4a_dev_4a32"))
     parser.add_argument("--modes", default=DEFAULT_MODES)
     parser.add_argument("--holdouts", default=DEFAULT_HOLDOUTS)
     parser.add_argument("--device", default="cpu")
