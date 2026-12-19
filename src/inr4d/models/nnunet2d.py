@@ -471,11 +471,13 @@ def predict_volume_4d_nnunet(
     step_size: float = 0.5,
     batch_size: int = 32,
     use_amp: bool = True,
+    *,
+    normalization_stats: tuple[float, float] | None = None,
 ) -> dict:
     """Run exact nnU-Net v1 2D inference on a 4D short-axis volume `[H, W, D, T]`.
 
-    Applies volume-level `nonCT` z-score normalization (matching official nnU-Net 3D-stack
-    preprocessing per time frame / volume) and batches all `D * T` 2D slices cleanly on GPU.
+    Default: apply a single z-score over the full cine. A supplied (mean, std)
+    fixes preprocessing to the same observed data for all synthesis methods.
     Returns `pred` `[H, W, D, T]` uint8 and lightweight per-frame dilated foreground entropy
     (avoiding holding giant `[4, H, W, D, T]` float32 arrays in RAM unnecessarily unless asked!).
     """
@@ -494,8 +496,13 @@ def predict_volume_4d_nnunet(
     flat = np.transpose(arr, (2, 3, 0, 1)).reshape(N, H, W)  # [N, H, W]
 
     # Volume-level nonCT z-score normalization BEFORE resampling (matches nnU-Net GenericPreprocessor)
-    mu = float(flat.mean())
-    sd = max(float(flat.std()), 1e-8)
+    if normalization_stats is None:
+        mu = float(flat.mean())
+        sd = max(float(flat.std()), 1e-8)
+    else:
+        mu, sd = map(float, normalization_stats)
+        if not np.isfinite([mu, sd]).all() or sd <= 0:
+            raise ValueError("Expected a finite normalization mean and positive std")
 
     pH, pW = NNUNET_ACDC_PATCH_SIZE
     g_map = _gaussian_importance_map((pH, pW))

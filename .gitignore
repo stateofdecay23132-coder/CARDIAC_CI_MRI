@@ -34,3 +34,7 @@ submission/dataset_tmp/
 results/*/quick_validation/
 results/quick_multi_patient/
 results/meta_learning_quick/
+
+# Phase 4A.3.2 private per-patient outputs and both CPU/GPU ablations
+results/phase4a_dev_4a32/
+results/phase432*/

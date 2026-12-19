@@ -37,6 +37,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "src")]
 
 from inr4d.clinical.biomarkers import compute_cycle_volumes
+from inr4d.clinical.cine_qc import STRUCTURES, profile_qc, slice_counts
 from inr4d.data import sampling as S
 from inr4d.data.acdc import Volume4D, load_acdc_patient
 from inr4d.data.mnms import (
@@ -110,6 +111,7 @@ def _current_git_sha() -> str:
 
 SOURCE_SHA_FILES = (
     "src/inr4d/clinical/biomarkers.py",
+    "src/inr4d/clinical/cine_qc.py",
     "src/inr4d/models/nnunet2d.py",
     "src/inr4d/data/mnms.py",
     "src/inr4d/evaluation/geometry.py",
@@ -174,6 +176,13 @@ def _discover_acdc_all_test(acdc_dir: Path) -> list[str]:
             f"found under {acdc_dir}"
         )
     return validate_patients(found)
+
+
+def _atomic_npz(target: Path, **arrays):
+    target.parent.mkdir(exist_ok=True)
+    with target.with_suffix(".part").open("wb") as f:
+        np.savez_compressed(f, **arrays)
+    os.replace(target.with_suffix(".part"), target)
 
 
 def _atomic_write_json(path: Path, payload: dict) -> None:
@@ -486,10 +495,14 @@ def _geometry_scores(
 
 
 def _clinical_eval_from_pred(
-    pred_4d: np.ndarray, ctx: dict, z_hid_idx: np.ndarray
+    pred_4d: np.ndarray, ctx: dict, z_hid_idx: np.ndarray, *, profile_key: str | None = None,
 ) -> dict:
     """Clinical biomarker and 3D geometry metrics against expert radiologist GT."""
     spacing = ctx["spacing"]
+    counts = slice_counts(pred_4d)
+    qc = profile_qc(counts, spacing, z_hid_idx if len(z_hid_idx) < len(counts) else ())
+    if profile_key is not None:
+        ctx["profile_cache"][profile_key] = counts
     info = ctx["info"]
     ed_idx = int(ctx["ed_idx"])
     es_idx = int(ctx["es_idx"])
@@ -524,6 +537,7 @@ def _clinical_eval_from_pred(
     full_dices = [full[k]["dice"] for k in ("rv", "myo", "lv")]
     hidden_dices = [hidden[k]["dice"] for k in ("rv", "myo", "lv")]
     return {
+        "prediction_qc": qc,
         "gt_lv_ef": gt_lv_ef,
         "gt_rv_ef": gt_rv_ef,
         "gt_lv_edv": float(ctx["gt_lv_edv"]),
@@ -582,6 +596,15 @@ def _clinical_eval_from_pred(
     }
 
 
+def _segmentation_context(ctx, observed):
+    """Freeze one intensity scale per input stack before synthesizing z or t."""
+    if ctx is None or ctx.get("seg_normalization", "volume") == "volume":
+        return ctx
+    anchor = np.asarray(np.abs(observed) if np.iscomplexobj(observed) else observed, dtype=np.float32)
+    stats = (float(anchor.mean(dtype=np.float64)), max(float(anchor.std(dtype=np.float64)), 1e-8))
+    return dict(ctx, normalization_stats=stats)
+
+
 def _clinical_eval_volume(
     vol_full_hat: np.ndarray,
     z_obs_idx: np.ndarray,
@@ -593,11 +616,18 @@ def _clinical_eval_volume(
     if not np.isfinite(arr).all():
         raise FloatingPointError("Nonfinite reconstructed 4D volume for clinical evaluation")
     seg = predict_volume_4d_nnunet(
-        ctx["model"], arr, ctx["spacing"], device=ctx["device"]
+        ctx["model"], arr, ctx["spacing"], device=ctx["device"],
+        normalization_stats=ctx.get("normalization_stats"),
     )
     if "mask_cache" in ctx:
         ctx["mask_cache"][ctx["mask_key"]] = seg["pred"][..., [ctx["ed_idx"], ctx["es_idx"]]].astype(np.uint8)
-    return _clinical_eval_from_pred(seg["pred"], ctx, z_hid_idx)
+    metrics = _clinical_eval_from_pred(
+        seg["pred"], ctx, z_hid_idx,
+        profile_key=ctx["mask_key"] if "mask_cache" in ctx else None,
+    )
+    if "normalization_stats" in ctx:
+        metrics["observed_zscore"] = list(ctx["normalization_stats"])
+    return metrics
 
 
 def _make_clinical_ctx(
@@ -619,6 +649,7 @@ def _make_clinical_ctx(
     )
     ctx = {
         "model": model,
+        "profile_cache": {},
         "device": device,
         "spacing": tuple(float(s) for s in spacing),
         "info": info or {},
@@ -646,7 +677,7 @@ def _make_clinical_ctx(
         )
         ctx["control_pred"] = seg["pred"]
         ctx["full_1x_gt_img"] = _clinical_eval_from_pred(
-            seg["pred"], ctx, np.asarray(z_hid_idx, dtype=int)
+            seg["pred"], ctx, np.asarray(z_hid_idx, dtype=int), profile_key="control"
         )
     return ctx
 
@@ -867,6 +898,7 @@ def _synthesize_spatial_methods(
     full_D: int | None = None,
     clinical_ctx: dict | None = None,
 ) -> dict:
+    clinical_ctx = _segmentation_context(clinical_ctx, vol_obs)
     sy, sx, sz = spacing
     z_obs_mm = z_obs_idx.astype(np.float64) * float(sz)
     z_hid_mm = z_hid_idx.astype(np.float64) * float(sz)
@@ -1020,6 +1052,7 @@ def evaluate_magnitude(
             gt_full = norm.intensity(vol).astype(np.float32)
             gt_zobs = gt_full[:, :, z_obs_idx, :]
             gt_zhid = gt_full[:, :, z_hid_idx, :]
+            joint_ctx = _segmentation_context(clinical_ctx, vol_obs)
             for name, method, align in methods:
                 res = synthesize_volume_4d(
                     vol_obs_t, z_obs_mm, z_hid_mm,
@@ -1058,14 +1091,14 @@ def evaluate_magnitude(
                 entry["quad_zhid_tobs"] = q_zhid_tobs
                 entry["quad_zhid_thid"] = q_zhid_thid
                 entry.update(_diag_block(res))
-                if clinical_ctx is not None:
+                if joint_ctx is not None:
                     vol_hat = _assemble_full_volume(
                         vol_obs_t, z_obs_idx, synth_full, z_hid_idx, D
                     )
-                    clinical_ctx["mask_key"] = name
+                    joint_ctx["mask_key"] = name
                     entry.update(
                         _clinical_eval_volume(
-                            vol_hat, z_obs_idx, z_hid_idx, clinical_ctx
+                            vol_hat, z_obs_idx, z_hid_idx, joint_ctx
                         )
                     )
                 row["methods"][name] = entry
@@ -1270,6 +1303,7 @@ def evaluate_multicoil(
             gt_zobs = gt_full[:, :, z_obs_idx, :]
             gt_zhid = gt_full[:, :, z_hid_idx, :]
             pred_zobs_full = np.abs(x_full).astype(np.float32)
+            joint_ctx = _segmentation_context(clinical_ctx, x_obs)
             for name, method, align in methods:
                 res = synthesize_volume_4d(
                     x_full, z_obs_mm, z_hid_mm,
@@ -1307,14 +1341,14 @@ def evaluate_multicoil(
                 entry["quad_zhid_tobs"] = q_zhid_tobs
                 entry["quad_zhid_thid"] = q_zhid_thid
                 entry.update(_diag_block(res))
-                if clinical_ctx is not None:
+                if joint_ctx is not None:
                     vol_hat = _assemble_full_volume(
                         pred_zobs_full, z_obs_idx, pred_zhid, z_hid_idx, D
                     )
-                    clinical_ctx["mask_key"] = name
+                    joint_ctx["mask_key"] = name
                     entry.update(
                         _clinical_eval_volume(
-                            vol_hat, z_obs_idx, z_hid_idx, clinical_ctx
+                            vol_hat, z_obs_idx, z_hid_idx, joint_ctx
                         )
                     )
                 row["methods"][name] = entry
@@ -1548,6 +1582,9 @@ CORE_METHODS = ("linear_z_mag", "svf_magnitude", "metamorphosis_magnitude",
 
 
 def run(args) -> dict:
+    seg_norm = getattr(args, "seg_normalization", "observed")
+    if seg_norm not in ("observed", "volume"):
+        raise ValueError("Unknown segmentation normalization")
     phase_grid = getattr(args, "phase_grid", "physical")
     if phase_grid not in ("physical", "index"):
         raise ValueError("Unknown harmonic phase grid")
@@ -1685,10 +1722,11 @@ def run(args) -> dict:
     }
     provenance["phase_grid"] = phase_grid
     if clinical:
-        provenance.update(core=core, save_masks=save_masks,
+        provenance.update(core=core, save_masks=save_masks, seg_normalization=seg_norm,
                           weights_sha256=hashlib.sha256(Path(ckpt).read_bytes()).hexdigest())
     cfg = {
         "phase_grid": phase_grid,
+        "seg_normalization": seg_norm,
         "dataset": dataset,
         "modes": modes,
         "holdouts": holdouts,
@@ -1734,7 +1772,7 @@ def run(args) -> dict:
                     f"{prev_prov.get(key)!r} != {provenance[key]!r}; "
                     "start a fresh run directory or pass matching commit"
                 )
-        for key in ("core", "save_masks", "weights_sha256", "phase_grid"):
+        for key in ("core", "save_masks", "weights_sha256", "phase_grid", "seg_normalization"):
             if prev_prov.get(key) != provenance.get(key):
                 raise ValueError(f"Resume mismatch for {key}")
         by_patient = {
@@ -1767,7 +1805,7 @@ def run(args) -> dict:
 
     if save_masks:
         by_patient = {k: v for k, v in by_patient.items()
-                      if (out_dir / "masks" / (k + ".npz")).is_file()}
+                      if all((out_dir / sub / (k + ".npz")).is_file() for sub in ("masks", "profiles"))}
     if dataset == "mnms" and per_vendor == 20 and len(tasks) == 80:
         # Round robin across four vendor blocks without changing report order.
         tasks = [tasks[i + j] for i in range(20) for j in range(0, 80, 20)]
@@ -1861,6 +1899,7 @@ def run(args) -> dict:
                 raw_vol4d=vol,
             )
             clinical_ctx["core"] = core
+            clinical_ctx["seg_normalization"] = seg_norm
             if save_masks:
                 clinical_ctx["mask_cache"] = {}
         patient_records: list[dict] = []
@@ -1900,14 +1939,16 @@ def run(args) -> dict:
                 cache = clinical_ctx["mask_cache"]
                 if set(cache) != set(patient_records[0]["methods"]):
                     raise ValueError("Incomplete ED/ES mask set")
-                target = out_dir / "masks" / (patient + ".npz")
-                target.parent.mkdir(exist_ok=True)
-                with target.with_suffix(".part").open("wb") as f:
-                    np.savez_compressed(f, **cache, spacing_yxz=spacing,
-                        gt=np.stack([lab_ed_gt, lab_es_gt], axis=-1).astype(np.uint8),
-                        control=clinical_ctx["control_pred"][..., [ed_idx, es_idx]].astype(np.uint8),
-                        z_hidden=patient_records[0]["z_hid_idx"], frames=[ed_idx, es_idx])
-                os.replace(target.with_suffix(".part"), target)
+                profiles = clinical_ctx["profile_cache"]
+                if set(profiles) != set(cache) | {"control"}:
+                    raise ValueError("Incomplete full-cycle profile set")
+                common = dict(spacing_yxz=spacing, z_hidden=patient_records[0]["z_hid_idx"])
+                _atomic_npz(out_dir / "profiles" / (patient + ".npz"), **profiles, **common,
+                            classes=STRUCTURES)
+                _atomic_npz(out_dir / "masks" / (patient + ".npz"), **cache, **common,
+                            gt=np.stack([lab_ed_gt, lab_es_gt], axis=-1).astype(np.uint8),
+                            control=clinical_ctx["control_pred"][..., [ed_idx, es_idx]].astype(np.uint8),
+                            frames=[ed_idx, es_idx])
         by_patient[patient] = patient_records
         _save_ckpt()
         n = len(by_patient)
@@ -1951,6 +1992,8 @@ def main():
     parser.add_argument("--dataset", choices=("acdc", "mnms"), default="acdc")
     parser.add_argument("--mnms-root", type=Path, default=None)
     parser.add_argument("--per-vendor", type=int, default=20)
+    parser.add_argument("--seg-normalization", choices=("observed", "volume"), default="observed",
+                        help="Anchor segmentation to observed inputs or use the original volume z-score")
     parser.add_argument("--phase-grid", choices=("physical", "index"), default="physical",
                         help="Use actual observed phases or reproduce the 4A.3.1 FFT ablation")
     parser.add_argument("--core", action="store_true")
