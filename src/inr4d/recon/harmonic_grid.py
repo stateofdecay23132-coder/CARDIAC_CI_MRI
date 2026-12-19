@@ -69,6 +69,8 @@ def harmonic_sense_at_phases(k, mask, smaps, pilot, noise_var, *, tau_obs, devic
         z0,
         (diag + data_diag).clamp_min(1e-10).reciprocal(),
     )
-    return dict(
-        reconstructed=(z @ synthesis).cpu().numpy(), iterations=steps, relative_residual=residual
-    )
+    return {
+        "reconstructed": (z @ synthesis).cpu().numpy(),
+        "iterations": steps,
+        "relative_residual": residual,
+    }

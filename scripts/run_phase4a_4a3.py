@@ -186,7 +186,17 @@ def _atomic_npz(target: Path, **arrays):
 
 
 def _atomic_write_json(path: Path, payload: dict) -> None:
-    text = json.dumps(payload, indent=2, allow_nan=True)
+    def portable(v):
+        # Surface distances can be undefined. JSON null survives a resume.
+        if isinstance(v, float) and math.isnan(v):
+            return None
+        if isinstance(v, dict):
+            return {key: portable(value) for key, value in v.items()}
+        if isinstance(v, (list, tuple)):
+            return [portable(value) for value in v]
+        return v
+
+    text = json.dumps(portable(payload), indent=2, allow_nan=False)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=str(path.parent), suffix=".tmp")
     try:
@@ -731,6 +741,7 @@ CLINICAL_PAIR_METRICS = (
     "hidden_mean_hd95_mm",
     "abs_lv_ef_err_auto_pp",
     "abs_lv_ef_err_oracle_pp",
+    "abs_rv_ef_err_auto_pp",
     "abs_rv_ef_err_oracle_pp",
     "abs_lv_edv_err_ml",
     "abs_lv_esv_err_ml",
@@ -1386,14 +1397,25 @@ def evaluate_multicoil(
 
 
 def _summarise(records: list[dict]) -> dict:
+    totals = {}
+    review = {}
     acc: dict = {}
     nested: dict = {}
     for rec in records:
         key = (rec["mode"], rec["holdout"])
         for name, vals in rec["methods"].items():
             entry = acc.setdefault(key, {}).setdefault(name, {})
+            ident = (key, name)
+            totals[ident] = totals.get(ident, 0) + 1
+            if "prediction_qc" in vals:
+                qc = vals["prediction_qc"]
+                counts = review.setdefault(ident, {"review": 0, "has_internal_gap": 0})
+                for event in counts:
+                    counts[event] += int(qc[event])
             for k, v in vals.items():
-                if isinstance(v, (int, float)) and not isinstance(v, bool):
+                if v is None:
+                    entry.setdefault(k, [])
+                elif isinstance(v, (int, float)) and not isinstance(v, bool):
                     entry.setdefault(k, []).append(float(v))
                 elif isinstance(v, dict):
                     dest = (
@@ -1410,9 +1432,15 @@ def _summarise(records: list[dict]) -> dict:
     for (mode, holdout), methods in acc.items():
         out.setdefault(mode, {}).setdefault(holdout, {})
         for name, vals in methods.items():
-            out[mode][holdout][name] = {
-                k: float(np.mean(v)) for k, v in vals.items()
-            }
+            key = ((mode, holdout), name)
+            row = {"n": totals[key], "n_valid": {}}
+            if key in review:
+                row["qc_counts"] = review[key]
+            for k, values in vals.items():
+                valid = [v for v in values if math.isfinite(v)]
+                row["n_valid"][k] = len(valid)
+                row[k] = float(np.mean(valid)) if valid else None
+            out[mode][holdout][name] = row
     for (mode, holdout), methods in nested.items():
         for name, blocks in methods.items():
             for bkey, metric_vals in blocks.items():
@@ -1448,7 +1476,10 @@ def _summarise(records: list[dict]) -> dict:
 
 
 def _markdown(payload: dict) -> str:
-    lines = ["# Phase 4A.3.2 Development Report — Physical 4D Volume Synthesis", ""]
+    prov = payload.get("provenance", {})
+    lines = [f"# Phase {payload.get('stage', '4A.3.2')} Development Report — Physical 4D Volume Synthesis", "",
+             f"Harmonic grid: {prov.get('phase_grid', 'index')}. "
+             f"Segmentation normalization: {prov.get('seg_normalization', 'volume')}.", ""]
     summary = payload["summary"]
 
     def _paired_table(metric: str, comps: dict, title: str) -> None:
@@ -1467,10 +1498,12 @@ def _markdown(payload: dict) -> str:
                 "None" if ci is None
                 else f"[{ci[0]:.4f}, {ci[1]:.4f}]"
             )
+            mean = f"{st['mean_delta']:.4f}" if st["n_valid"] else "NA"
+            median = f"{st['median_delta']:.4f}" if st["n_valid"] else "NA"
             lines.append(
                 f"| {cname} | {st['n']} | {st['n_valid']} | "
-                f"{st['n_missing']} | {st['mean_delta']:.4f} | "
-                f"{st['median_delta']:.4f} | {st['wins']} | "
+                f"{st['n_missing']} | {mean} | "
+                f"{median} | {st['wins']} | "
                 f"{st['ties']} | {ci_txt} |"
             )
         lines.append("")
@@ -1510,37 +1543,44 @@ def _markdown(payload: dict) -> str:
             )
             if has_clinical:
                 lines += [
-                    "Clinical summary:",
+                    "Clinical summary (available cases). Brackets give finite / total patients. "
+                    "No exclusions based on prediction QC. RV uses LV-selected frames.",
                     "",
                     "| Method | mean_dice_3d | hidden_mean_dice_3d | "
                     "myo_dice_3d | hidden_myo_dice_3d | lv_dice_3d | "
                     "hidden_lv_dice_3d | mean_hd95_mm | hidden_mean_hd95_mm | "
                     "abs_lv_ef_err_auto_pp | abs_lv_ef_err_oracle_pp | "
-                    "abs_rv_ef_err_oracle_pp | abs_lv_edv_err_ml | "
+                    "abs_rv_ef_err_auto_pp | abs_rv_ef_err_oracle_pp | abs_lv_edv_err_ml | "
                     "abs_lv_esv_err_ml | abs_myo_mass_ed_err_g | "
-                    "missing_seg_frac |",
-                    "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
-                    "---:|---:|---:|---:|---:|---:|",
+                    "missing_seg_frac | QC review (n) | internal gap (n) |",
+                    "|---|" + "---:|" * 18,
                 ]
                 for name, m in table.items():
                     def gc(k):
-                        return float(m.get(k, float("nan")))
+                        value = m.get(k)
+                        n = m["n"]
+                        valid = m["n_valid"].get(k, 0)
+                        suffix = f" [{valid}/{n}]" if valid < n or "hd95" in k else ""
+                        return ("NA" if value is None else f"{value:.4f}") + suffix
+                    qc = m.get("qc_counts", {})
                     lines.append(
-                        f"| {name} | {gc('mean_dice_3d'):.4f} | "
-                        f"{gc('hidden_mean_dice_3d'):.4f} | "
-                        f"{gc('myo_dice_3d'):.4f} | "
-                        f"{gc('hidden_myo_dice_3d'):.4f} | "
-                        f"{gc('lv_dice_3d'):.4f} | "
-                        f"{gc('hidden_lv_dice_3d'):.4f} | "
-                        f"{gc('mean_hd95_mm'):.4f} | "
-                        f"{gc('hidden_mean_hd95_mm'):.4f} | "
-                        f"{gc('abs_lv_ef_err_auto_pp'):.4f} | "
-                        f"{gc('abs_lv_ef_err_oracle_pp'):.4f} | "
-                        f"{gc('abs_rv_ef_err_oracle_pp'):.4f} | "
-                        f"{gc('abs_lv_edv_err_ml'):.4f} | "
-                        f"{gc('abs_lv_esv_err_ml'):.4f} | "
-                        f"{gc('abs_myo_mass_ed_err_g'):.4f} | "
-                        f"{gc('missing_seg_frac'):.4f} |"
+                        f"| {name} | {gc('mean_dice_3d')} | "
+                        f"{gc('hidden_mean_dice_3d')} | "
+                        f"{gc('myo_dice_3d')} | "
+                        f"{gc('hidden_myo_dice_3d')} | "
+                        f"{gc('lv_dice_3d')} | "
+                        f"{gc('hidden_lv_dice_3d')} | "
+                        f"{gc('mean_hd95_mm')} | "
+                        f"{gc('hidden_mean_hd95_mm')} | "
+                        f"{gc('abs_lv_ef_err_auto_pp')} | "
+                        f"{gc('abs_lv_ef_err_oracle_pp')} | "
+                        f"{gc('abs_rv_ef_err_auto_pp')} | "
+                        f"{gc('abs_rv_ef_err_oracle_pp')} | "
+                        f"{gc('abs_lv_edv_err_ml')} | "
+                        f"{gc('abs_lv_esv_err_ml')} | "
+                        f"{gc('abs_myo_mass_ed_err_g')} | "
+                        f"{gc('missing_seg_frac')} | {qc.get('review', 'NA')} | "
+                        f"{qc.get('has_internal_gap', 'NA')} |"
                     )
                 lines.append("")
 

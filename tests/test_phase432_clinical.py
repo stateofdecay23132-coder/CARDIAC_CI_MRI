@@ -5,10 +5,10 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 import torch
+from scripts import run_phase4a_4a3 as runner
 
 from inr4d.clinical.cine_qc import profile_qc, slice_counts
 from inr4d.models import nnunet2d
-from scripts import run_phase4a_4a3 as runner
 
 
 def labels():
@@ -139,3 +139,51 @@ def test_full_cycle_profiles_and_provenance(tmp_path, monkeypatch):
     args.phase_grid = "index"
     with pytest.raises(ValueError, match="phase_grid"):
         runner.run(args)
+
+
+def test_json_null_missing_hd_and_matched_denominators(tmp_path):
+    import json
+
+    rows = []
+    for i, (a, b) in enumerate([(np.nan, 3.0), (2.0, None), (4.0, 9.0)]):
+        metrics = {}
+        for name, val in [("linear_z_mag", a), ("metamorphosis_magnitude", b)]:
+            metrics[name] = {
+                "hidden_mean_hd95_mm": val,
+                "mean_hd95_mm": np.nan,
+                "mean_dice_3d": 0.8,
+                "abs_rv_ef_err_auto_pp": 10.0 if name == "linear_z_mag" else 9.0,
+                "prediction_qc": {"review": i == 1, "has_internal_gap": i != 1},
+            }
+        rows.append(
+            {
+                "patient": str(i),
+                "mode": "multicoil_R8x",
+                "holdout": "joint_spatiotemporal",
+                "methods": metrics,
+            }
+        )
+    dest = tmp_path / "checkpoint.json"
+    runner._atomic_write_json(dest, {"records": rows})
+    assert "NaN" not in dest.read_text()
+    for records in [rows, json.loads(dest.read_text())["records"]]:
+        summary = runner._summarise(records)
+        table = summary["multicoil_R8x"]["joint_spatiotemporal"]
+        assert table["linear_z_mag"]["hidden_mean_hd95_mm"] == 3.0
+        assert table["linear_z_mag"]["mean_hd95_mm"] is None
+        assert table["linear_z_mag"]["n_valid"]["hidden_mean_hd95_mm"] == 2
+        assert table["linear_z_mag"]["qc_counts"] == {"review": 1, "has_internal_gap": 2}
+        pairs = summary["paired_comparisons"]["multicoil_R8x"]["joint_spatiotemporal"]
+        key = "metamorphosis_magnitude - linear_z_mag"
+        paired = pairs["hidden_mean_hd95_mm"][key]
+        assert (paired["n_valid"], paired["n_missing"], paired["mean_delta"]) == (1, 2, 5.0)
+        assert pairs["abs_rv_ef_err_auto_pp"][key]["wins"] == 3
+        md = runner._markdown(
+            {
+                "summary": summary,
+                "modes": ["multicoil_R8x"],
+                "holdouts": ["joint_spatiotemporal"],
+                "clinical": True,
+            }
+        )
+        assert "3.0000 [2/3]" in md and "NA [0/3]" in md
