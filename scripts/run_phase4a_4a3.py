@@ -38,7 +38,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "src")]
 
 from inr4d.clinical.biomarkers import compute_cycle_volumes
-from inr4d.clinical.cine_qc import STRUCTURES, profile_qc, slice_counts
+from inr4d.clinical.cine_qc import STRUCTURES, lv_error_components, profile_qc, slice_counts
 from inr4d.data import sampling as S
 from inr4d.data.acdc import Volume4D, load_acdc_patient
 from inr4d.data.mnms import (
@@ -564,6 +564,11 @@ def _clinical_eval_from_pred(
     hidden_dices = [hidden[k]["dice"] for k in ("rv", "myo", "lv")]
     return {
         "prediction_qc": qc,
+        "lv_error_components": lv_error_components(
+            counts[:, [ed_idx, es_idx], 2],
+            np.stack([np.count_nonzero(g == 3, axis=(0, 1)) for g in (gt_ed, gt_es)], axis=1),
+            z_hid_idx, float(np.prod(spacing)) / 1000, lv_ef_auto,
+        ),
         "gt_lv_ef": gt_lv_ef,
         "gt_rv_ef": gt_rv_ef,
         "gt_lv_edv": float(ctx["gt_lv_edv"]),
@@ -1480,10 +1485,14 @@ def _summarise(records: list[dict]) -> dict:
                         .setdefault(k, {})
                     )
                     for mk, mv in v.items():
-                        if isinstance(mv, (int, float)) and not isinstance(
+                        if mv is None:
+                            dest.setdefault(mk, [])
+                        elif isinstance(mv, (int, float)) and not isinstance(
                             mv, bool
                         ):
-                            dest.setdefault(mk, []).append(float(mv))
+                            bucket = dest.setdefault(mk, [])
+                            if math.isfinite(mv):
+                                bucket.append(float(mv))
     out: dict = {}
     for (mode, holdout), methods in acc.items():
         out.setdefault(mode, {}).setdefault(holdout, {})
@@ -1501,9 +1510,11 @@ def _summarise(records: list[dict]) -> dict:
         for name, blocks in methods.items():
             for bkey, metric_vals in blocks.items():
                 out[mode][holdout][name][bkey] = {
-                    mk: float(np.mean(mv))
+                    mk: float(np.mean(mv)) if mv else None
                     for mk, mv in metric_vals.items()
                 }
+                for mk, mv in metric_vals.items():
+                    out[mode][holdout][name]["n_valid"][f"{bkey}.{mk}"] = len(mv)
     out["paired_comparisons"] = _paired_comparisons(records)
     pathologies = {}
     for rec in records:
@@ -1578,7 +1589,7 @@ def _markdown(payload: dict) -> str:
             ]
             for name, m in table.items():
                 def g(k):
-                    return m.get(k, float("nan"))
+                    return float("nan") if m.get(k) is None else m[k]
                 lines.append(
                     f"| {name} | {g('psnr_full'):.4f} | {g('psnr_roi'):.4f} | "
                     f"{g('ssim_roi'):.4f} | {g('hfen_roi'):.4f} | "
@@ -1638,6 +1649,27 @@ def _markdown(payload: dict) -> str:
                         f"{gc('missing_seg_frac')} | {qc.get('review', 'NA')} | "
                         f"{qc.get('has_internal_gap', 'NA')} |"
                     )
+                lines.append("")
+
+            if any("lv_error_components" in m for m in table.values()):
+                keys = [f"{part}_{phase}_{unit}" for unit in ("ml", "pp")
+                        for phase in ("ed", "es") for part in ("observed", "hidden")]
+                keys.append("frame_selection_pp")
+                lines += [
+                    "Signed LV errors at expert frames. Spatial groups refer to z only. "
+                    "The five pp terms sum per patient to the signed automatic EF error. "
+                    "Means with different valid counts must not be added.",
+                    "",
+                    "| Method | " + " | ".join(keys) + " |",
+                    "|---|" + "---:|" * len(keys),
+                ]
+                for name, m in table.items():
+                    cells = []
+                    for k in keys:
+                        value = m.get("lv_error_components", {}).get(k)
+                        count = m["n_valid"].get("lv_error_components." + k, 0)
+                        cells.append("NA" if value is None else f"{value:.3f} [{count}/{m['n']}]")
+                    lines.append(f"| {name} | " + " | ".join(cells) + " |")
                 lines.append("")
 
             paired = (
