@@ -191,11 +191,32 @@ def load_mnms_case(case: MnMsCase, remap_to_acdc: bool = True) -> tuple[Volume4D
     if not np.isfinite(data).all():
         data = np.nan_to_num(data, nan=0.0, posinf=0.0, neginf=0.0)
     spacing = tuple(float(s) for s in img.header.get_zooms()[:3])
-    vol = Volume4D(data=data, spacing=spacing, affine=img.affine)
+    affine = np.asarray(img.affine, dtype=np.float64)
+    if affine.shape != (4, 4) or not np.isfinite(affine).all():
+        raise ValueError(f"{case.case_id}: invalid NIfTI affine shape/values: {affine.shape}")
+    if len(spacing) != 3 or not np.isfinite(spacing).all() or any(s <= 0.0 for s in spacing):
+        raise ValueError(f"{case.case_id}: invalid NIfTI spacing: {spacing}")
+    vol = Volume4D(data=data, spacing=spacing, affine=affine)
     T = data.shape[3]
 
+    def _check_gt_geom(gt_img, expected_shape, label: str) -> None:
+        if gt_img.shape != expected_shape:
+            raise ValueError(
+                f"{case.case_id}: {label} shape {gt_img.shape} != expected {expected_shape}"
+            )
+        gt_aff = np.asarray(gt_img.affine, dtype=np.float64)
+        if gt_aff.shape != (4, 4) or not np.isfinite(gt_aff).all():
+            raise ValueError(f"{case.case_id}: {label} has invalid affine")
+        if not np.allclose(gt_aff, affine, atol=1e-2, rtol=1e-3):
+            raise ValueError(
+                f"{case.case_id}: {label} affine mismatch vs cine NIfTI "
+                f"(max abs diff {float(np.max(np.abs(gt_aff - affine))):.4g})"
+            )
+
     if case.dataset == "mnms1" and case.gt_path:
-        gt4 = np.asarray(nib.load(case.gt_path).dataobj).astype(np.int16)
+        gt_img = nib.load(case.gt_path)
+        _check_gt_geom(gt_img, data.shape, "mnms1_gt4")
+        gt4 = np.asarray(gt_img.dataobj).astype(np.int16)
         if remap_to_acdc:
             gt4 = remap_mnms_to_acdc(gt4)
         # Detect the exact two annotated frames directly from gt4 (immune to 0/1-based CSV quirks!)
@@ -207,11 +228,17 @@ def load_mnms_case(case: MnMsCase, remap_to_acdc: bool = True) -> tuple[Volume4D
         lv_counts.sort(reverse=True)
         ed_idx = lv_counts[0][1]
         es_idx = lv_counts[-1][1]
+        if ed_idx == es_idx:
+            raise ValueError(f"{case.case_id}: detected identical ED and ES frame {ed_idx}")
         return vol, gt4[..., ed_idx], gt4[..., es_idx], ed_idx, es_idx
 
     if case.dataset == "mnms2" and case.ed_gt_path and case.es_gt_path:
-        gt_ed = np.asarray(nib.load(case.ed_gt_path).dataobj).astype(np.int16)
-        gt_es = np.asarray(nib.load(case.es_gt_path).dataobj).astype(np.int16)
+        ed_img = nib.load(case.ed_gt_path)
+        es_img = nib.load(case.es_gt_path)
+        _check_gt_geom(ed_img, data.shape[:3], "mnms2_ed_gt")
+        _check_gt_geom(es_img, data.shape[:3], "mnms2_es_gt")
+        gt_ed = np.asarray(ed_img.dataobj).astype(np.int16)
+        gt_es = np.asarray(es_img.dataobj).astype(np.int16)
         if remap_to_acdc:
             gt_ed = remap_mnms_to_acdc(gt_ed)
             gt_es = remap_mnms_to_acdc(gt_es)
@@ -222,14 +249,24 @@ def load_mnms_case(case: MnMsCase, remap_to_acdc: bool = True) -> tuple[Volume4D
         for tag, target_var in (("ED", "ed"), ("ES", "es")):
             p3d = case.ed_gt_path.replace("_gt.", ".") if tag == "ED" else case.es_gt_path.replace("_gt.", ".")
             if os.path.exists(p3d):
-                v3 = nib.load(p3d).get_fdata(dtype=np.float32)
-                if v3.shape == data.shape[:3]:
-                    errs = [float(np.mean(np.abs(data[..., t] - v3))) for t in range(T)]
-                    best_t = int(np.argmin(errs))
-                    if target_var == "ed":
-                        ed_idx = best_t
-                    else:
-                        es_idx = best_t
+                v3_img = nib.load(p3d)
+                _check_gt_geom(v3_img, data.shape[:3], f"mnms2_{tag.lower()}_img")
+                v3 = v3_img.get_fdata(dtype=np.float32)
+                errs = [float(np.mean(np.abs(data[..., t] - v3))) for t in range(T)]
+                best_t = int(np.argmin(errs))
+                if target_var == "ed":
+                    ed_idx = best_t
+                else:
+                    es_idx = best_t
+        if ed_idx == es_idx:
+            raise ValueError(f"{case.case_id}: ED and ES resolved to identical frame {ed_idx}")
+        if remap_to_acdc:
+            lv_ed = int((gt_ed == 3).sum())
+            lv_es = int((gt_es == 3).sum())
+            if lv_ed > 0 and lv_es > 0 and lv_ed < lv_es:
+                raise ValueError(
+                    f"{case.case_id}: M&Ms-2 ED LV voxels ({lv_ed}) < ES LV voxels ({lv_es}); check ED/ES mapping"
+                )
         return vol, gt_ed, gt_es, ed_idx, es_idx
 
     raise ValueError(f"{case.case_id}: missing ground-truth files")

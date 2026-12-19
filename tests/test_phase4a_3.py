@@ -1029,3 +1029,178 @@ def test_run_phase4a_4a3_max_minutes_graceful_stop(tmp_path, monkeypatch):
     assert loaded["complete"] is False
     assert loaded["completed_patients"] == 0
     assert report.read_text(encoding="utf-8").startswith("# Phase 4A.3")
+
+
+def test_geometry_scores_nonuniform_volumetric_dice_and_3d_hd95():
+    """Items 1 & 2: irregular z uses true 3D volumetric Dice and exact cKDTree 3D HD95."""
+    from inr4d.evaluation.geometry import compare_nonuniform
+    from scripts import run_phase4a_4a3 as runner
+
+    # Irregular hidden indices: z = [1, 2, 4] -> gaps 10 mm and 20 mm (sz = 10 mm)
+    H, W, D, T = 16, 16, 6, 2
+    gt_ed = np.zeros((H, W, D), dtype=np.int16)
+    pred_4d = np.zeros((H, W, D, T), dtype=np.uint8)
+    # Put a large 4x4 block on slice z=1 (matched) and a tiny 1x1 voxel on z=2 (missed)
+    gt_ed[4:8, 4:8, 1] = 3  # 16 voxels
+    pred_4d[4:8, 4:8, 1, 0] = 3
+    pred_4d[4:8, 4:8, 1, 1] = 3
+    gt_ed[4, 4, 2] = 3      # 1 voxel (missed in pred!)
+    # Leave z=4 empty in both -> naive 2D slice mean gives (1.0 + 0.0 + 1.0)/3 = 0.6667!
+    # True 3D volumetric Dice = 2*16 / (16 + 17) = 32/33 = 0.9697!
+    scores = runner._geometry_scores(
+        pred_4d, gt_ed, gt_ed, 0, 1, (1.5, 1.5, 10.0), slice_idx=np.array([1, 2, 4])
+    )
+    assert scores["eval_geom_mode"] == "nonuniform_3d_ckdtree"
+    assert abs(scores["lv"]["dice"] - (32.0 / 33.0)) < 1e-6
+
+    # Verify exact physical z-gap sensitivity in compare_nonuniform (10 mm vs 20 mm gap)
+    a = np.zeros((10, 10, 2), dtype=bool)
+    b = np.zeros((10, 10, 2), dtype=bool)
+    a[5, 5, 0] = True
+    b[5, 5, 1] = True
+    c10 = compare_nonuniform(a, b, (1.0, 1.0), np.array([0.0, 10.0]))
+    c20 = compare_nonuniform(a, b, (1.0, 1.0), np.array([0.0, 20.0]))
+    assert abs(c10["hd95"] - 10.0) < 1e-6
+    assert abs(c20["hd95"] - 20.0) < 1e-6
+
+
+def test_mnms_loader_geometry_and_ed_es_guards(tmp_path):
+    """Item 7: fail-loud NIfTI shape, affine, and ED/ES checks in load_mnms_case."""
+    import nibabel as nib
+    from inr4d.data.mnms import MnMsCase, load_mnms_case
+
+    aff = np.diag([1.5, 1.5, 10.0, 1.0])
+    cine = np.ones((8, 8, 4, 4), dtype=np.float32)
+    p_cine = tmp_path / "001_SA_CINE.nii.gz"
+    nib.save(nib.Nifti1Image(cine, aff), str(p_cine))
+
+    gt_ed = np.zeros((8, 8, 4), dtype=np.int16)
+    gt_es = np.zeros((8, 8, 4), dtype=np.int16)
+    gt_ed[2:6, 2:6, 1] = 1  # M&Ms LV=1 (larger)
+    gt_es[3:5, 3:5, 1] = 1  # M&Ms LV=1 (smaller)
+    p_ed = tmp_path / "001_SA_ED_gt.nii.gz"
+    p_es = tmp_path / "001_SA_ES_gt.nii.gz"
+    nib.save(nib.Nifti1Image(gt_ed, aff), str(p_ed))
+    nib.save(nib.Nifti1Image(gt_es, aff), str(p_es))
+
+    case = MnMsCase(
+        case_id="001", dataset="mnms2", vendor="SIEMENS", centre="C",
+        pathology="NOR", image_path=str(p_cine), gt_path=None,
+        ed_gt_path=str(p_ed), es_gt_path=str(p_es), ed_frame=0, es_frame=2,
+    )
+    vol, ed_arr, es_arr, ed_i, es_i = load_mnms_case(case, remap_to_acdc=True)
+    assert (ed_i, es_i) == (0, 2)
+    assert ed_arr.shape == (8, 8, 4)
+
+    # Swapped ED/ES must fail loud
+    swapped = MnMsCase(
+        case_id="001", dataset="mnms2", vendor="SIEMENS", centre="C",
+        pathology="NOR", image_path=str(p_cine), gt_path=None,
+        ed_gt_path=str(p_es), es_gt_path=str(p_ed), ed_frame=0, es_frame=2,
+    )
+    with pytest.raises(ValueError, match="ED LV voxels"):
+        load_mnms_case(swapped, remap_to_acdc=True)
+
+    # Mismatched affine must fail loud
+    bad_aff = aff.copy()
+    bad_aff[0, 3] = 5.0
+    p_ed_bad = tmp_path / "001_SA_ED_bad_gt.nii.gz"
+    nib.save(nib.Nifti1Image(gt_ed, bad_aff), str(p_ed_bad))
+    bad_case = MnMsCase(
+        case_id="001", dataset="mnms2", vendor="SIEMENS", centre="C",
+        pathology="NOR", image_path=str(p_cine), gt_path=None,
+        ed_gt_path=str(p_ed_bad), es_gt_path=str(p_es), ed_frame=0, es_frame=2,
+    )
+    with pytest.raises(ValueError, match="affine mismatch"):
+        load_mnms_case(bad_case, remap_to_acdc=True)
+
+
+def test_clinical_eval_signed_errors_and_full_1x_by_holdout():
+    """Items 3 & 4: signed clinical errors (pred - gt) and predicted values saved."""
+    from scripts import run_phase4a_4a3 as runner
+
+    gt_ed = np.zeros((10, 10, 4), dtype=np.int16)
+    gt_es = np.zeros((10, 10, 4), dtype=np.int16)
+    gt_ed[2:8, 2:8, 1:3] = 3
+    gt_es[3:7, 3:7, 1:3] = 3
+    gt_ed[1:2, 1:2, 1:3] = 2
+    gt_es[1:2, 1:2, 1:3] = 2
+    gt_ed[8:9, 2:4, 1:3] = 1
+    gt_es[8:9, 2:3, 1:3] = 1
+    pred = np.zeros((10, 10, 4, 2), dtype=np.uint8)
+    pred[..., 0] = gt_ed
+    pred[..., 1] = gt_es
+    # Slightly shrink predicted ED LV so signed error is strictly negative
+    pred[2, 2, 1, 0] = 0
+    ctx = runner._make_clinical_ctx(
+        None, "cpu", (1.5, 1.5, 10.0), {}, gt_ed, gt_es, 0, 1
+    )
+    ev = runner._clinical_eval_from_pred(pred, ctx, np.array([1, 2]))
+    assert ev["lv_edv_err_ml"] < 0.0
+    assert abs(ev["lv_edv_err_ml"] - (ev["lv_edv_ml"] - ev["gt_lv_edv"])) < 1e-9
+    assert abs(abs(ev["lv_ef_err_oracle_pp"]) - ev["abs_lv_ef_err_oracle_pp"]) < 1e-9
+    assert "lv_ef_auto_pct" in ev and "myo_mass_ed_err_g" in ev
+
+
+def test_metamorphosis_midpoint_symmetry_and_smooth_phase_grad():
+    """Items 5 & 6: exact midpoint symmetry theorem + branch-cut-free phase grad check."""
+    import torch
+    from inr4d.recon.metamorphosis4d import (
+        GAUGE_NOISE_FLOOR,
+        GAUGE_SIGMA_MM,
+        gaussian_smooth_2d_mm,
+        warp_2dt_mm,
+        _synthesize_pair_at_alpha,
+    )
+
+    # Item 6: alpha=0.5 identity: use_source_blend=True == False exactly
+    torch.manual_seed(0)
+    H = W = 12
+    x0 = torch.rand((H, W, 3), dtype=torch.float32)
+    x1 = torch.rand((H, W, 3), dtype=torch.float32)
+    res = {
+        "v_mm": torch.randn((2, H, W), dtype=torch.float32) * 0.2,
+        "spacing_xy": (1.5, 1.5),
+        "mode": "metamorphosis",
+        "lam_q": 1.0,
+        "mu_q": 2.0,
+    }
+    p_ga = _synthesize_pair_at_alpha(res, x0, x1, 0.5, use_source_blend=True)
+    p_lin = _synthesize_pair_at_alpha(res, x0, x1, 0.5, use_source_blend=False)
+    assert float((p_ga - p_lin).abs().max().item()) == 0.0
+
+    # Item 5: smooth branch-cut-free phasor gradient matches central FD at non-integer w
+    sp = (1.5, 1.5)
+    yy, xx = torch.meshgrid(
+        torch.linspace(-1, 1, H, dtype=torch.float64),
+        torch.linspace(-1, 1, W, dtype=torch.float64),
+        indexing="ij",
+    )
+    m0 = torch.exp(-(yy ** 2 + xx ** 2) / 0.3)
+    m1 = torch.exp(-((yy - 0.1) ** 2 + (xx + 0.1) ** 2) / 0.3)
+    y0d = (m0[..., None] * torch.ones(3, dtype=torch.float64)).to(torch.complex128)
+    y1d = ((m1[..., None] * torch.ones(3, dtype=torch.float64)) * torch.exp(1j * (0.6 + 2.0 * (xx - yy))[..., None])).to(torch.complex128)
+
+    def _loss(w_t):
+        v = gaussian_smooth_2d_mm(w_t, 3.0, sp)
+        w0 = warp_2dt_mm(y0d, -0.5 * v, sp)
+        w1 = warp_2dt_mm(y1d, 0.5 * v, sp)
+        g = (w0 * w1.conj()).mean(dim=-1)
+        sr = gaussian_smooth_2d_mm(g.real, GAUGE_SIGMA_MM, sp)
+        si = gaussian_smooth_2d_mm(g.imag, GAUGE_SIGMA_MM, sp)
+        mag = torch.sqrt(sr ** 2 + si ** 2 + 1e-24)
+        scale = GAUGE_NOISE_FLOOR + 1e-8 * (mag.mean() + 1.0)
+        denom = torch.sqrt(sr ** 2 + si ** 2 + scale ** 2)
+        inner = (w1 * w0.conj()).mean(dim=-1)
+        return 0.5 * ((w0.abs() ** 2 + w1.abs() ** 2).mean() - 2.0 * ((sr / denom) * inner.real - (si / denom) * inner.imag).mean())
+
+    w_base = torch.full((2, H, W), 0.13, dtype=torch.float64)
+    u = torch.randn((2, H, W), dtype=torch.float64)
+    u = u / u.norm()
+    eps = 1e-5
+    fd = (_loss(w_base + eps * u) - _loss(w_base - eps * u)).item() / (2 * eps)
+    wg = w_base.clone().requires_grad_(True)
+    _loss(wg).backward()
+    dd = (wg.grad * u).sum().item()
+    assert abs(dd - fd) / max(abs(fd), 1e-12) < 1e-5
+

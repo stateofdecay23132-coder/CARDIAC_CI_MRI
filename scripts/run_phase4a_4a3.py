@@ -43,7 +43,10 @@ from inr4d.data.mnms import (
     load_mnms_case,
     select_stratified_cases,
 )
-from inr4d.evaluation.geometry import compare as geom_compare
+from inr4d.evaluation.geometry import (
+    compare as geom_compare,
+    compare_nonuniform as geom_compare_nonuniform,
+)
 from inr4d.models.nnunet2d import (
     ensure_nnunet_acdc_2d_checkpoint,
     load_nnunet_acdc_2d,
@@ -389,11 +392,19 @@ def _geometry_scores(
     spacing,
     slice_idx: np.ndarray | None = None,
 ) -> dict:
-    """Exact 3D Dice/HD95 for RV/MYO/LV averaged over expert ED and ES frames."""
+    """Exact 3D volumetric Dice and physical HD95 for RV/MYO/LV over ED and ES.
+
+    For uniform ``slice_idx`` subsets, uses 3D ``geom_compare`` with scaled z spacing.
+    For non-uniform ``slice_idx`` subsets (e.g. ``leave_2of3_slices``), ALWAYS uses
+    true 3D volumetric Dice over the hidden sub-volume AND exact physical 3D cKDTree
+    surface distances at true ``z_coords_mm = slice_idx * sz`` (never averages 2D
+    slice Dice or drops the z axis).
+    """
     sp = tuple(float(s) for s in spacing)
     sl = None
     spacing_eval = sp
-    use_per_slice_2d = False
+    use_nonuniform_3d = False
+    z_coords_mm = None
     if slice_idx is not None:
         sl = np.asarray(slice_idx, dtype=int).reshape(-1)
         if sl.size == 0:
@@ -401,29 +412,20 @@ def _geometry_scores(
         if sl.size >= 2:
             diffs = np.diff(sl)
             if np.all(diffs == diffs[0]) and int(diffs[0]) != 0:
-                spacing_eval = (sp[0], sp[1], sp[2] * float(diffs[0]))
+                spacing_eval = (sp[0], sp[1], sp[2] * float(abs(diffs[0])))
             else:
-                use_per_slice_2d = True
+                use_nonuniform_3d = True
+                z_coords_mm = sl.astype(np.float64) * sp[2]
         else:
-            use_per_slice_2d = True
+            use_nonuniform_3d = True
+            z_coords_mm = sl.astype(np.float64) * sp[2]
 
     def _compare_frame(p_mask: np.ndarray, g_mask: np.ndarray) -> dict:
-        if not use_per_slice_2d:
+        if not use_nonuniform_3d:
             cmp = geom_compare(p_mask, g_mask, spacing_eval)
             return {"dice": float(cmp["dice"]), "hd95": float(cmp["hd95"])}
-        dice_vals, hd95_vals = [], []
-        for pos in range(sl.size):
-            cmp2 = geom_compare(
-                p_mask[:, :, pos], g_mask[:, :, pos], (sp[0], sp[1])
-            )
-            dice_vals.append(float(cmp2["dice"]))
-            hval = float(cmp2["hd95"])
-            if np.isfinite(hval):
-                hd95_vals.append(hval)
-        return {
-            "dice": float(np.mean(dice_vals)) if dice_vals else float("nan"),
-            "hd95": float(np.mean(hd95_vals)) if hd95_vals else float("nan"),
-        }
+        cmp = geom_compare_nonuniform(p_mask, g_mask, (sp[0], sp[1]), z_coords_mm)
+        return {"dice": float(cmp["dice"]), "hd95": float(cmp["hd95"])}
 
     scores: dict[str, dict] = {}
     missing_seg_count = 0
@@ -471,6 +473,9 @@ def _geometry_scores(
         missing_seg_count / max(gt_nonempty_count, 1)
     )
     scores["hd95_all_detected"] = bool(missing_seg_count == 0)
+    scores["eval_geom_mode"] = (
+        "nonuniform_3d_ckdtree" if use_nonuniform_3d else "uniform_3d"
+    )
     return scores
 
 
@@ -541,6 +546,29 @@ def _clinical_eval_from_pred(
         "hidden_gt_nonempty_count": int(hidden["gt_nonempty_count"]),
         "hidden_missing_seg_frac": float(hidden["missing_seg_frac"]),
         "hidden_hd95_all_detected": bool(hidden["hd95_all_detected"]),
+        "hidden_eval_geom_mode": str(hidden.get("eval_geom_mode", "uniform_3d")),
+        "ed_frame_auto": int(bm_auto["ed_frame"]),
+        "es_frame_auto": int(bm_auto["es_frame"]),
+        "lv_ef_auto_pct": lv_ef_auto,
+        "lv_ef_oracle_pct": lv_ef_ora,
+        "rv_ef_auto_pct": rv_ef_auto,
+        "rv_ef_oracle_pct": rv_ef_ora,
+        "lv_edv_ml": float(bm_auto["lv_edv_ml"]),
+        "lv_esv_ml": float(bm_auto["lv_esv_ml"]),
+        "rv_edv_ml": float(bm_auto["rv_edv_ml"]),
+        "rv_esv_ml": float(bm_auto["rv_esv_ml"]),
+        "myo_mass_ed_g": float(bm_auto["myo_mass_ed_g"]),
+        "lv_ef_err_auto_pp": float(lv_ef_auto - gt_lv_ef),
+        "lv_ef_err_oracle_pp": float(lv_ef_ora - gt_lv_ef),
+        "rv_ef_err_auto_pp": float(rv_ef_auto - gt_rv_ef),
+        "rv_ef_err_oracle_pp": float(rv_ef_ora - gt_rv_ef),
+        "lv_edv_err_ml": float(float(bm_auto["lv_edv_ml"]) - float(ctx["gt_lv_edv"])),
+        "lv_esv_err_ml": float(float(bm_auto["lv_esv_ml"]) - float(ctx["gt_lv_esv"])),
+        "rv_edv_err_ml": float(float(bm_auto["rv_edv_ml"]) - float(ctx["gt_rv_edv"])),
+        "rv_esv_err_ml": float(float(bm_auto["rv_esv_ml"]) - float(ctx["gt_rv_esv"])),
+        "myo_mass_ed_err_g": float(
+            float(bm_auto["myo_mass_ed_g"]) - float(ctx["gt_myo_mass_ed_g"])
+        ),
         "abs_lv_ef_err_auto_pp": float(abs(lv_ef_auto - gt_lv_ef)),
         "abs_lv_ef_err_oracle_pp": float(abs(lv_ef_ora - gt_lv_ef)),
         "abs_rv_ef_err_auto_pp": float(abs(rv_ef_auto - gt_rv_ef)),
@@ -569,6 +597,8 @@ def _clinical_eval_volume(
     z_obs_idx: np.ndarray,
     z_hid_idx: np.ndarray,
     ctx: dict,
+    *,
+    mask_key: str | None = None,
 ) -> dict:
     """Run frozen nnU-Net 2D 4D inference and clinical 3D evaluation."""
     arr = np.asarray(vol_full_hat, dtype=np.float32)
@@ -577,7 +607,23 @@ def _clinical_eval_volume(
     seg = predict_volume_4d_nnunet(
         ctx["model"], arr, ctx["spacing"], device=ctx["device"]
     )
-    return _clinical_eval_from_pred(seg["pred"], ctx, z_hid_idx)
+    pred = seg["pred"]
+    if mask_key is not None and isinstance(ctx.get("mask_store"), dict):
+        ed_idx = int(ctx["ed_idx"])
+        es_idx = int(ctx["es_idx"])
+        ctx["mask_store"][f"{mask_key}__edes"] = np.stack(
+            [pred[..., ed_idx], pred[..., es_idx]], axis=-1
+        ).astype(np.uint8)
+        bm_auto = compute_cycle_volumes(pred, ctx["spacing"], info=ctx["info"])
+        ctx["mask_store"][f"{mask_key}__curves"] = np.stack(
+            [
+                np.asarray(bm_auto["curves"]["lv_ml"], dtype=np.float32),
+                np.asarray(bm_auto["curves"]["rv_ml"], dtype=np.float32),
+                np.asarray(bm_auto["curves"]["myo_ml"], dtype=np.float32),
+            ],
+            axis=0,
+        )
+    return _clinical_eval_from_pred(pred, ctx, z_hid_idx)
 
 
 def _make_clinical_ctx(
@@ -624,8 +670,9 @@ def _make_clinical_ctx(
         seg = predict_volume_4d_nnunet(
             model, raw, ctx["spacing"], device=device
         )
+        ctx["full_1x_pred"] = np.asarray(seg["pred"], dtype=np.uint8)
         ctx["full_1x_gt_img"] = _clinical_eval_from_pred(
-            seg["pred"], ctx, np.asarray(z_hid_idx, dtype=int)
+            ctx["full_1x_pred"], ctx, np.asarray(z_hid_idx, dtype=int)
         )
     return ctx
 
@@ -845,6 +892,7 @@ def _synthesize_spatial_methods(
     t_hid_idx: np.ndarray | None = None,
     full_D: int | None = None,
     clinical_ctx: dict | None = None,
+    mask_prefix: str | None = None,
 ) -> dict:
     sy, sx, sz = spacing
     z_obs_mm = z_obs_idx.astype(np.float64) * float(sz)
@@ -890,7 +938,13 @@ def _synthesize_spatial_methods(
                 obs_pred, z_obs_idx, pred, z_hid_idx, int(full_D)
             )
             entry.update(
-                _clinical_eval_volume(vol_hat, z_obs_idx, z_hid_idx, clinical_ctx)
+                _clinical_eval_volume(
+                    vol_hat,
+                    z_obs_idx,
+                    z_hid_idx,
+                    clinical_ctx,
+                    mask_key=f"{mask_prefix}__{name}" if mask_prefix else None,
+                )
             )
         out[name] = entry
     return out
@@ -972,6 +1026,7 @@ def evaluate_magnitude(
                 roi=roi, gt_hidden=gt_hidden, methods=methods,
                 steps=steps, device=device, complex_input=False,
                 t_hid_idx=t_hid_idx, full_D=D, clinical_ctx=clinical_ctx,
+                mask_prefix=f"magnitude__{holdout}",
             )
             row["z_obs_idx"] = z_obs_idx.tolist()
             row["z_hid_idx"] = z_hid_idx.tolist()
@@ -1042,7 +1097,11 @@ def evaluate_magnitude(
                     )
                     entry.update(
                         _clinical_eval_volume(
-                            vol_hat, z_obs_idx, z_hid_idx, clinical_ctx
+                            vol_hat,
+                            z_obs_idx,
+                            z_hid_idx,
+                            clinical_ctx,
+                            mask_key=f"magnitude__{holdout}__{name}",
                         )
                     )
                 row["methods"][name] = entry
@@ -1194,6 +1253,7 @@ def evaluate_multicoil(
                 roi=roi, gt_hidden=gt_hidden, methods=methods,
                 steps=steps, device=device, complex_input=True,
                 t_hid_idx=t_hid_idx, full_D=D, clinical_ctx=clinical_ctx,
+                mask_prefix=f"multicoil_R8x__{holdout}",
             )
             row["z_obs_idx"] = z_obs_idx.tolist()
             row["z_hid_idx"] = z_hid_idx.tolist()
@@ -1275,7 +1335,11 @@ def evaluate_multicoil(
                     )
                     entry.update(
                         _clinical_eval_volume(
-                            vol_hat, z_obs_idx, z_hid_idx, clinical_ctx
+                            vol_hat,
+                            z_obs_idx,
+                            z_hid_idx,
+                            clinical_ctx,
+                            mask_key=f"multicoil_R8x__{holdout}__{name}",
                         )
                     )
                 row["methods"][name] = entry
@@ -1370,6 +1434,27 @@ def _summarise(records: list[dict]) -> dict:
         out["full_1x_gt_img"] = {
             pid: {k: float(np.mean(vals)) for k, vals in vals_by_k.items()}
             for pid, vals_by_k in ceiling_by_patient.items()
+        }
+    ceiling_by_holdout: dict[str, dict[str, dict[str, list[float]]]] = {}
+    for rec in records:
+        c = rec.get("full_1x_gt_img")
+        if not isinstance(c, dict):
+            continue
+        holdout = str(rec.get("holdout", ""))
+        pid = str(rec.get("patient", ""))
+        dest = ceiling_by_holdout.setdefault(holdout, {}).setdefault(pid, {})
+        for k, v in c.items():
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                fv = float(v)
+                if np.isfinite(fv):
+                    dest.setdefault(k, []).append(fv)
+    if ceiling_by_holdout:
+        out["full_1x_gt_img_by_holdout"] = {
+            h: {
+                pid: {k: float(np.mean(vals)) for k, vals in vals_by_k.items()}
+                for pid, vals_by_k in by_pid.items()
+            }
+            for h, by_pid in ceiling_by_holdout.items()
         }
     return out
 
@@ -1531,6 +1616,7 @@ def run(args) -> dict:
     allow_acdc_train_overlap = bool(
         getattr(args, "allow_acdc_train_overlap", False)
     )
+    save_masks = bool(getattr(args, "save_masks", False))
     max_minutes = float(getattr(args, "max_minutes", 0.0))
     if max_minutes < 0:
         raise ValueError("--max-minutes must be >= 0")
@@ -1789,6 +1875,19 @@ def run(args) -> dict:
                 int(es_idx),
                 raw_vol4d=vol,
             )
+            if save_masks:
+                clinical_ctx["mask_store"] = {
+                    "gt_ed": np.asarray(lab_ed_gt, dtype=np.uint8),
+                    "gt_es": np.asarray(lab_es_gt, dtype=np.uint8),
+                    "ed_idx": np.asarray([int(ed_idx)], dtype=np.int32),
+                    "es_idx": np.asarray([int(es_idx)], dtype=np.int32),
+                    "spacing": np.asarray(spacing, dtype=np.float32),
+                }
+                if "full_1x_pred" in clinical_ctx:
+                    fp = clinical_ctx["full_1x_pred"]
+                    clinical_ctx["mask_store"]["full_1x__edes"] = np.stack(
+                        [fp[..., int(ed_idx)], fp[..., int(es_idx)]], axis=-1
+                    ).astype(np.uint8)
         patient_records: list[dict] = []
         if "magnitude" in modes:
             patient_records += evaluate_magnitude(
@@ -1810,12 +1909,49 @@ def run(args) -> dict:
                 centre=str(task["centre"]),
                 dataset=str(task["dataset"]),
             )
-        if (
+        if clinical_ctx is not None and "full_1x_pred" in clinical_ctx:
+            full_1x_pred = clinical_ctx["full_1x_pred"]
+            ceiling_cache: dict[tuple[int, ...], dict] = {}
+            for rec in patient_records:
+                z_hid_rec = rec.get("z_hid_idx")
+                if z_hid_rec:
+                    key = tuple(int(z) for z in z_hid_rec)
+                    if key not in ceiling_cache:
+                        ceiling_cache[key] = _clinical_eval_from_pred(
+                            full_1x_pred,
+                            clinical_ctx,
+                            np.asarray(key, dtype=int),
+                        )
+                    rec["full_1x_gt_img"] = ceiling_cache[key]
+                elif "full_1x_gt_img" in clinical_ctx:
+                    rec["full_1x_gt_img"] = clinical_ctx["full_1x_gt_img"]
+        elif (
             clinical_ctx is not None
             and "full_1x_gt_img" in clinical_ctx
         ):
             for rec in patient_records:
                 rec["full_1x_gt_img"] = clinical_ctx["full_1x_gt_img"]
+        if (
+            save_masks
+            and clinical_ctx is not None
+            and isinstance(clinical_ctx.get("mask_store"), dict)
+        ):
+            masks_dir = out_dir / "masks"
+            masks_dir.mkdir(parents=True, exist_ok=True)
+            for rec in patient_records:
+                h_name = str(rec.get("holdout", ""))
+                if rec.get("z_obs_idx"):
+                    clinical_ctx["mask_store"][f"{h_name}__z_obs_idx"] = np.asarray(
+                        rec["z_obs_idx"], dtype=np.int32
+                    )
+                if rec.get("z_hid_idx"):
+                    clinical_ctx["mask_store"][f"{h_name}__z_hid_idx"] = np.asarray(
+                        rec["z_hid_idx"], dtype=np.int32
+                    )
+            mask_path = masks_dir / f"{patient}.npz"
+            tmp_mask = masks_dir / f"{patient}.tmp.npz"
+            np.savez_compressed(tmp_mask, **clinical_ctx["mask_store"])
+            os.replace(tmp_mask, mask_path)
         by_patient[patient] = patient_records
         _save_ckpt()
         del patient_records, clinical_ctx, vol, lab_ed_gt, lab_es_gt
@@ -1868,6 +2004,11 @@ def main():
     parser.add_argument("--holdouts", default=DEFAULT_HOLDOUTS)
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--steps", default="30,30")
+    parser.add_argument(
+        "--save-masks",
+        action="store_true",
+        help="Save compressed ED/ES segmentation masks & volume curves per patient for zero-GPU metric recomputation.",
+    )
     parser.add_argument(
         "--max-minutes",
         type=float,

@@ -586,8 +586,13 @@ def _optimize_multiscale_w(
                 continue
             y0s = _downsample_img(y0, scale) if scale > 1 else y0
             y1s = _downsample_img(y1, scale) if scale > 1 else y1
-            sp_s = (sx * scale, sy * scale)
             Hc, Wc = y0s.shape[0], y0s.shape[1]
+            # Exact physical spacing for F.interpolate(..., align_corners=True),
+            # which preserves physical extent (W - 1) * sx and (H - 1) * sy.
+            sp_s = (
+                sx * (float(W - 1) / float(Wc - 1)) if Wc > 1 else sx * float(scale),
+                sy * (float(H - 1) / float(Hc - 1)) if Hc > 1 else sy * float(scale),
+            )
             if w_prev is None:
                 w = torch.zeros((2, Hc, Wc), dtype=torch.float32, device=device)
             else:
@@ -804,8 +809,22 @@ def fit_pair_metamorphosis(
 
 
 def _synthesize_pair_at_alpha(
-    pair_result: dict, x0: torch.Tensor, x1: torch.Tensor, alpha: float
+    pair_result: dict,
+    x0: torch.Tensor,
+    x1: torch.Tensor,
+    alpha: float,
+    *,
+    use_source_blend: bool = True,
 ) -> torch.Tensor:
+    """Synthesize intermediate slice at alpha in [0, 1] in the reversal-symmetric frame.
+
+    Theorem (2-slice symmetry): For any strictly convex, reversal-symmetric 2-slice
+    quadratic metamorphosis energy on (w0, w1), I(alpha) + I(1 - alpha) = w0 + w1, so
+    at alpha = 0.5 the midpoint satisfies I(0.5) = 0.5 * (w0 + w1) identically.
+    Hence at alpha = 0.5 the metamorphosis benefit over SVF arises from its regularized
+    velocity field v_meta^* rather than a nonzero source offset. Setting
+    ``use_source_blend=False`` isolates pure v_meta^* + linear comoving blend.
+    """
     alpha = float(alpha)
     spacing_xy = pair_result["spacing_xy"]
     v_mm = pair_result["v_mm"].to(device=x0.device, dtype=x0.real.dtype)
@@ -819,7 +838,7 @@ def _synthesize_pair_at_alpha(
     mid = 0.5 * (w0_sym + w1_sym)
     d_comov = w1_sym - w0_sym
     mode = pair_result["mode"]
-    if mode == "svf":
+    if mode == "svf" or not use_source_blend:
         x_sym = mid + (alpha - 0.5) * d_comov
     elif mode == "metamorphosis":
         q_comov = _apply_meta_filter(
