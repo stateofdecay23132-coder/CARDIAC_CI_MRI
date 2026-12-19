@@ -30,6 +30,7 @@ import nibabel as nib
 import numpy as np
 import torch
 from scipy import ndimage
+from scipy.spatial import cKDTree
 from skimage.metrics import structural_similarity as ssim_fn
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -43,7 +44,7 @@ from inr4d.data.mnms import (
     load_mnms_case,
     select_stratified_cases,
 )
-from inr4d.evaluation.geometry import compare as geom_compare
+from inr4d.evaluation.geometry import compare as geom_compare, dice as mask_dice
 from inr4d.models.nnunet2d import (
     ensure_nnunet_acdc_2d_checkpoint,
     load_nnunet_acdc_2d,
@@ -107,6 +108,11 @@ def _current_git_sha() -> str:
 
 
 SOURCE_SHA_FILES = (
+    "src/inr4d/clinical/biomarkers.py",
+    "src/inr4d/models/nnunet2d.py",
+    "src/inr4d/data/mnms.py",
+    "src/inr4d/evaluation/geometry.py",
+    "src/inr4d/recon/stein_gd.py",
     "src/inr4d/recon/metamorphosis4d.py",
     "src/inr4d/recon/phase4a_temporal.py",
     "src/inr4d/recon/harmonic_sense.py",
@@ -393,9 +399,11 @@ def _geometry_scores(
     sp = tuple(float(s) for s in spacing)
     sl = None
     spacing_eval = sp
-    use_per_slice_2d = False
+    irregular = False
     if slice_idx is not None:
         sl = np.asarray(slice_idx, dtype=int).reshape(-1)
+        if np.any(np.diff(sl) <= 0):
+            raise ValueError("Hidden slices must be strictly increasing")
         if sl.size == 0:
             raise ValueError("slice_idx must be non-empty when provided")
         if sl.size >= 2:
@@ -403,27 +411,28 @@ def _geometry_scores(
             if np.all(diffs == diffs[0]) and int(diffs[0]) != 0:
                 spacing_eval = (sp[0], sp[1], sp[2] * float(diffs[0]))
             else:
-                use_per_slice_2d = True
+                irregular = True
         else:
-            use_per_slice_2d = True
+            irregular = True
 
     def _compare_frame(p_mask: np.ndarray, g_mask: np.ndarray) -> dict:
-        if not use_per_slice_2d:
+        if not irregular:
             cmp = geom_compare(p_mask, g_mask, spacing_eval)
             return {"dice": float(cmp["dice"]), "hd95": float(cmp["hd95"])}
-        dice_vals, hd95_vals = [], []
-        for pos in range(sl.size):
-            cmp2 = geom_compare(
-                p_mask[:, :, pos], g_mask[:, :, pos], (sp[0], sp[1])
-            )
-            dice_vals.append(float(cmp2["dice"]))
-            hval = float(cmp2["hd95"])
-            if np.isfinite(hval):
-                hd95_vals.append(hval)
-        return {
-            "dice": float(np.mean(dice_vals)) if dice_vals else float("nan"),
-            "hd95": float(np.mean(hd95_vals)) if hd95_vals else float("nan"),
-        }
+        # Same sampled-stack boundary convention as geometry.compare.
+        # Preserve original physical z coordinates even for gaps 1,2,1,2,...
+        def surface(mask):
+            boundary = mask & ~ndimage.binary_erosion(mask, border_value=0)
+            points = np.argwhere(boundary)
+            points[:, 2] = sl[points[:, 2]]
+            return points * np.asarray(sp)
+
+        hd95 = float("nan")
+        if p_mask.any() and g_mask.any():
+            x, y = surface(p_mask), surface(g_mask)
+            distances = np.concatenate([cKDTree(x).query(y)[0], cKDTree(y).query(x)[0]])
+            hd95 = float(np.percentile(distances, 95))
+        return {"dice": mask_dice(p_mask, g_mask), "hd95": hd95}
 
     scores: dict[str, dict] = {}
     missing_seg_count = 0
@@ -541,6 +550,13 @@ def _clinical_eval_from_pred(
         "hidden_gt_nonempty_count": int(hidden["gt_nonempty_count"]),
         "hidden_missing_seg_frac": float(hidden["missing_seg_frac"]),
         "hidden_hd95_all_detected": bool(hidden["hd95_all_detected"]),
+        "ed_gt": ed_idx, "es_gt": es_idx,
+        "ed_auto": int(bm_auto["ed_frame"]), "es_auto": int(bm_auto["es_frame"]),
+        **{f"signed_{ch}_ef_err_{label}_pp": float(bm[ch + "_ef_pct"] - ctx["gt_" + ch + "_ef"])
+           for ch in ("lv", "rv") for label, bm in (("auto", bm_auto), ("oracle", bm_ora))},
+        **{f"signed_{key}_err_ml": float(bm_auto[key + "_ml"] - ctx["gt_" + key])
+           for key in ("lv_edv", "lv_esv", "rv_edv", "rv_esv")},
+        "signed_myo_mass_ed_err_g": float(bm_auto["myo_mass_ed_g"] - ctx["gt_myo_mass_ed_g"]),
         "abs_lv_ef_err_auto_pp": float(abs(lv_ef_auto - gt_lv_ef)),
         "abs_lv_ef_err_oracle_pp": float(abs(lv_ef_ora - gt_lv_ef)),
         "abs_rv_ef_err_auto_pp": float(abs(rv_ef_auto - gt_rv_ef)),
@@ -577,6 +593,8 @@ def _clinical_eval_volume(
     seg = predict_volume_4d_nnunet(
         ctx["model"], arr, ctx["spacing"], device=ctx["device"]
     )
+    if "mask_cache" in ctx:
+        ctx["mask_cache"][ctx["mask_key"]] = seg["pred"][..., [ctx["ed_idx"], ctx["es_idx"]]].astype(np.uint8)
     return _clinical_eval_from_pred(seg["pred"], ctx, z_hid_idx)
 
 
@@ -624,6 +642,7 @@ def _make_clinical_ctx(
         seg = predict_volume_4d_nnunet(
             model, raw, ctx["spacing"], device=device
         )
+        ctx["control_pred"] = seg["pred"]
         ctx["full_1x_gt_img"] = _clinical_eval_from_pred(
             seg["pred"], ctx, np.asarray(z_hid_idx, dtype=int)
         )
@@ -889,6 +908,7 @@ def _synthesize_spatial_methods(
             vol_hat = _assemble_full_volume(
                 obs_pred, z_obs_idx, pred, z_hid_idx, int(full_D)
             )
+            clinical_ctx["mask_key"] = name
             entry.update(
                 _clinical_eval_volume(vol_hat, z_obs_idx, z_hid_idx, clinical_ctx)
             )
@@ -1040,6 +1060,7 @@ def evaluate_magnitude(
                     vol_hat = _assemble_full_volume(
                         vol_obs_t, z_obs_idx, synth_full, z_hid_idx, D
                     )
+                    clinical_ctx["mask_key"] = name
                     entry.update(
                         _clinical_eval_volume(
                             vol_hat, z_obs_idx, z_hid_idx, clinical_ctx
@@ -1139,6 +1160,8 @@ def evaluate_multicoil(
     sz = float(spacing[2])
     tau_all = np.arange(T).astype(np.float64) / float(T)
     methods = _method_specs(True, include_aligned)
+    if clinical_ctx and clinical_ctx.get("core"):
+        methods = tuple(spec for spec in methods if spec[0] in CORE_METHODS)
     records = []
     for holdout in holdouts:
         row = {"patient": patient, "mode": "multicoil_R8x",
@@ -1273,6 +1296,7 @@ def evaluate_multicoil(
                     vol_hat = _assemble_full_volume(
                         pred_zobs_full, z_obs_idx, pred_zhid, z_hid_idx, D
                     )
+                    clinical_ctx["mask_key"] = name
                     entry.update(
                         _clinical_eval_volume(
                             vol_hat, z_obs_idx, z_hid_idx, clinical_ctx
@@ -1375,7 +1399,7 @@ def _summarise(records: list[dict]) -> dict:
 
 
 def _markdown(payload: dict) -> str:
-    lines = ["# Phase 4A.3 Development Report — Physical 4D Volume Synthesis", ""]
+    lines = ["# Phase 4A.3.1 Development Report — Physical 4D Volume Synthesis", ""]
     summary = payload["summary"]
 
     def _paired_table(metric: str, comps: dict, title: str) -> None:
@@ -1504,7 +1528,13 @@ def _markdown(payload: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+CORE_METHODS = ("linear_z_mag", "svf_magnitude", "metamorphosis_magnitude",
+                "gauge_svf_4d", "gauge_metamorphosis_4d")
+
+
 def run(args) -> dict:
+    core = bool(getattr(args, "core", False))
+    save_masks = bool(getattr(args, "save_masks", False))
     dataset = str(getattr(args, "dataset", "acdc"))
     if dataset not in ("acdc", "mnms"):
         raise ValueError(f"Unknown dataset {dataset!r}")
@@ -1535,6 +1565,10 @@ def run(args) -> dict:
     if max_minutes < 0:
         raise ValueError("--max-minutes must be >= 0")
 
+    if core and (not clinical or modes != ["multicoil_R8x"] or include_aligned):
+        raise ValueError("--core requires clinical multicoil_R8x without aligned variants")
+    if save_masks and (not clinical or len(modes) != 1 or len(holdouts) != 1 or "temporal_only" in holdouts):
+        raise ValueError("--save-masks requires one clinical spatial/joint task per directory")
     acdc_dir = Path(args.acdc_dir)
     if not acdc_dir.is_absolute():
         acdc_dir = ROOT / acdc_dir
@@ -1631,6 +1665,9 @@ def run(args) -> dict:
         "include_aligned": include_aligned,
         "patients": patients,
     }
+    if clinical:
+        provenance.update(core=core, save_masks=save_masks,
+                          weights_sha256=hashlib.sha256(Path(ckpt).read_bytes()).hexdigest())
     cfg = {
         "dataset": dataset,
         "modes": modes,
@@ -1677,6 +1714,9 @@ def run(args) -> dict:
                     f"{prev_prov.get(key)!r} != {provenance[key]!r}; "
                     "start a fresh run directory or pass matching commit"
                 )
+        for key in ("core", "save_masks", "weights_sha256"):
+            if prev_prov.get(key) != provenance.get(key):
+                raise ValueError(f"Resume mismatch for {key}")
         by_patient = {
             str(k): list(v)
             for k, v in prev.get("by_patient", {}).items()
@@ -1697,7 +1737,7 @@ def run(args) -> dict:
         _atomic_write_json(
             ckpt_path,
             {
-                "stage": "4A.3",
+                "stage": "4A.3.1",
                 "config": cfg,
                 "provenance": provenance,
                 "by_patient": by_patient,
@@ -1705,6 +1745,13 @@ def run(args) -> dict:
             },
         )
 
+    if save_masks:
+        by_patient = {k: v for k, v in by_patient.items()
+                      if (out_dir / "masks" / (k + ".npz")).is_file()}
+    if dataset == "mnms" and per_vendor == 20 and len(tasks) == 80:
+        # Round robin across four vendor blocks without changing report order.
+        tasks = [tasks[i + j] for i in range(20) for j in range(0, 80, 20)]
+    initial_count = len(by_patient)
     run_t0 = time.time()
     stopped_early = False
     for task in tasks:
@@ -1760,6 +1807,10 @@ def run(args) -> dict:
             lab_es_gt = np.transpose(np.asarray(lab_es_gt), (1, 0, 2))
             patient_dir = Path(".")
             roi = _eval_roi(vol, lab_ed_gt, lab_es_gt, pad=8)
+            if clinical and (not 0 <= ed_idx < vol.shape[-1] or not 0 <= es_idx < vol.shape[-1]
+                             or ed_idx == es_idx or not np.any(lab_ed_gt == 3)
+                             or not np.any(lab_es_gt == 3)):
+                raise ValueError(f"Invalid expert ED/ES for {patient}")
             pathology = str(case.pathology)
             info = {
                 "Group": case.pathology,
@@ -1789,6 +1840,9 @@ def run(args) -> dict:
                 int(es_idx),
                 raw_vol4d=vol,
             )
+            clinical_ctx["core"] = core
+            if save_masks:
+                clinical_ctx["mask_cache"] = {}
         patient_records: list[dict] = []
         if "magnitude" in modes:
             patient_records += evaluate_magnitude(
@@ -1816,8 +1870,29 @@ def run(args) -> dict:
         ):
             for rec in patient_records:
                 rec["full_1x_gt_img"] = clinical_ctx["full_1x_gt_img"]
+                if rec["holdout"] == "leave_2of3_slices":
+                    rec["full_1x_gt_img"] = _clinical_eval_from_pred(
+                        clinical_ctx["control_pred"], clinical_ctx, np.asarray(rec["z_hid_idx"]))
+                if rec["holdout"] == "joint_spatiotemporal":
+                    rec["ed_hidden_time"] = int(ed_idx) in rec["t_hid_idx"]
+                    rec["es_hidden_time"] = int(es_idx) in rec["t_hid_idx"]
+            if save_masks:
+                cache = clinical_ctx["mask_cache"]
+                if set(cache) != set(patient_records[0]["methods"]):
+                    raise ValueError("Incomplete ED/ES mask set")
+                target = out_dir / "masks" / (patient + ".npz")
+                target.parent.mkdir(exist_ok=True)
+                with target.with_suffix(".part").open("wb") as f:
+                    np.savez_compressed(f, **cache, spacing_yxz=spacing,
+                        gt=np.stack([lab_ed_gt, lab_es_gt], axis=-1).astype(np.uint8),
+                        control=clinical_ctx["control_pred"][..., [ed_idx, es_idx]].astype(np.uint8),
+                        z_hidden=patient_records[0]["z_hid_idx"], frames=[ed_idx, es_idx])
+                os.replace(target.with_suffix(".part"), target)
         by_patient[patient] = patient_records
         _save_ckpt()
+        n = len(by_patient)
+        eta = (time.time() - run_t0) * (len(patients) - n) / (n - initial_count)
+        print(f"Saved {n}/{len(patients)}, estimated remaining {eta / 3600:.2f} h", flush=True)
         del patient_records, clinical_ctx, vol, lab_ed_gt, lab_es_gt
         gc.collect()
         if torch.cuda.is_available():
@@ -1827,7 +1902,7 @@ def run(args) -> dict:
     for pid in patients:
         records += by_patient.get(pid, [])
     payload = {
-        "stage": "4A.3",
+        "stage": "4A.3.1",
         "dataset": dataset,
         "clinical": clinical,
         "include_aligned": include_aligned,
@@ -1856,6 +1931,8 @@ def main():
     parser.add_argument("--dataset", choices=("acdc", "mnms"), default="acdc")
     parser.add_argument("--mnms-root", type=Path, default=None)
     parser.add_argument("--per-vendor", type=int, default=20)
+    parser.add_argument("--core", action="store_true")
+    parser.add_argument("--save-masks", action="store_true")
     parser.add_argument("--clinical", action="store_true")
     parser.add_argument("--nnunet-cache", type=Path, default=Path("data/nnunet_acdc"))
     parser.add_argument("--resume", action="store_true")

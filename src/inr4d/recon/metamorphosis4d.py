@@ -229,7 +229,7 @@ def estimate_z_phase_transport(
     si = gaussian_smooth_2d_mm(g.imag, sigma_mm, spacing_xy)
     s = torch.complex(sr, si)
     mag = s.abs()
-    scale = float(noise_floor) + 1e-8 * float(mag.mean().item() + 1.0)
+    scale = float(noise_floor) + 1e-8 * (mag.mean() + 1.0)
     gamma = mag / (mag + scale)
     ang = torch.where(mag > 1e-12, torch.angle(s), torch.zeros_like(mag))
     theta_eff = gamma * ang
@@ -260,7 +260,7 @@ def _symmetric_half_angle_frame(
         )
         return w0, w1, theta_eff
     _, theta_eff = estimate_z_phase_transport(
-        w0.detach(), w1.detach(), spacing_xy,
+        w0, w1, spacing_xy,
         noise_floor=GAUGE_NOISE_FLOOR, sigma_mm=GAUGE_SIGMA_MM,
     )
     h = torch.complex(torch.cos(0.5 * theta_eff), torch.sin(0.5 * theta_eff))
@@ -586,8 +586,10 @@ def _optimize_multiscale_w(
                 continue
             y0s = _downsample_img(y0, scale) if scale > 1 else y0
             y1s = _downsample_img(y1, scale) if scale > 1 else y1
-            sp_s = (sx * scale, sy * scale)
             Hc, Wc = y0s.shape[0], y0s.shape[1]
+            # align_corners=True preserves the span between voxel centres.
+            sp_s = (sx * (W - 1) / (Wc - 1) if Wc > 1 else sx,
+                    sy * (H - 1) / (Hc - 1) if Hc > 1 else sy)
             if w_prev is None:
                 w = torch.zeros((2, Hc, Wc), dtype=torch.float32, device=device)
             else:

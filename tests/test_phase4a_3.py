@@ -1029,3 +1029,76 @@ def test_run_phase4a_4a3_max_minutes_graceful_stop(tmp_path, monkeypatch):
     assert loaded["complete"] is False
     assert loaded["completed_patients"] == 0
     assert report.read_text(encoding="utf-8").startswith("# Phase 4A.3")
+
+
+def test_irregular_hidden_geometry_is_volumetric():
+    from scripts.run_phase4a_4a3 import _geometry_scores
+    gt = np.zeros((4, 4, 6), np.uint8)
+    gt[:, :, 1] = 3
+    pred = np.zeros((4, 4, 6, 2), np.uint8)
+    pred[0, 0, 1, :] = 3
+    def score():
+        return _geometry_scores(pred, gt, gt, 0, 1, (1., 1., 10.), [1, 2, 4, 5])["lv"]
+    assert score()["dice"] == pytest.approx(2/17)
+    pred.fill(0)
+    pred[:, :, 4, :] = 3
+    assert score()["hd95"] == pytest.approx(30.)
+
+
+def test_complex_meta_gradient_and_fixed_midpoint():
+    import torch
+    from inr4d.recon import metamorphosis4d as m
+    torch.manual_seed(9)
+    a = torch.randn(4, 4, 3, dtype=torch.complex128)
+    b = torch.randn_like(a)
+    v = (torch.randn(2, 4, 4, dtype=torch.float64) * .23).requires_grad_()
+    dv = torch.randn_like(v)
+    def energy(w):
+        return m._pair_loss_terms(a, b, w, (1.4, 1.4), 20., "metamorphosis", .02, 1., 2.)
+    grad = (torch.autograd.grad(energy(v), v)[0]*dv).sum().item()
+    w = v.detach()
+    h = 1e-6
+    assert grad == pytest.approx(float((energy(w+h*dv)-energy(w-h*dv))/(2*h)), abs=1e-6)
+    pair = dict(v_mm=w, spacing_xy=(1.4, 1.4), lam_q=1., mu_q=2.)
+    u, z = [m._synthesize_pair_at_alpha(dict(pair, mode=mode), a, b, .5)
+            for mode in ("svf", "metamorphosis")]
+    torch.testing.assert_close(u, z)
+
+
+@pytest.mark.parametrize("mode,split,core", [
+    ("multicoil_R8x", "joint_spatiotemporal", True),
+    ("multicoil_R8x", "joint_spatiotemporal", False),
+    ("magnitude", "leave_2of3_slices", False),
+])
+def test_clinical_resume_with_saved_masks(tmp_path, monkeypatch, mode, split, core):
+    from types import SimpleNamespace
+    from scripts import run_phase4a_4a3 as r
+
+    case = SimpleNamespace(case_id="abc", dataset="mnms1", vendor="A", centre="1", pathology="test")
+    vol = np.random.default_rng(80).random((16, 16, 8, 6), dtype=np.float32)
+    raw = SimpleNamespace(data=vol, spacing=(1., 2., 8.), affine=np.eye(4))
+    seg = np.zeros_like(vol, dtype=np.int16)
+    seg[2:9, 2:9, :, :] = 3
+    seg[5:9, 2:9, :, 3] = 2
+    monkeypatch.setattr(r, "find_mnms_cases", lambda *a, **k: [case])
+    monkeypatch.setattr(r, "load_mnms_case", lambda *a, **k: (raw, seg[..., 0], seg[..., 3], 0, 3))
+    monkeypatch.setattr(r, "ensure_nnunet_acdc_2d_checkpoint", lambda **k: __file__)
+    monkeypatch.setattr(r, "load_nnunet_acdc_2d", lambda **k: object())
+    monkeypatch.setattr(r, "predict_volume_4d_nnunet", lambda *a, **k: {"pred": seg.swapaxes(0, 1)})
+    monkeypatch.setattr(r, "simulate_observed_slices_zero_leakage", lambda *a, **k: [{"r_eff": 8}])
+    monkeypatch.setattr(r, "_reconstruct_multicoil_observed",
+                        lambda sim, device: vol[:, :, r._spatial_split(8)[0], ::2].astype(np.complex64))
+    args = SimpleNamespace(dataset="mnms", acdc_dir=tmp_path, mnms_root=tmp_path,
+        out_dir=tmp_path, clinical=True, device="cpu", modes=mode,
+        holdouts=split, core=core, save_masks=True, resume=True, steps="1,1")
+    result = r.run(args)
+    row = result["records"][0]
+    if core:
+        assert set(row["methods"]) == set(r.CORE_METHODS)
+    if split == "joint_spatiotemporal":
+        assert not row["ed_hidden_time"] and row["es_hidden_time"]
+    with np.load(tmp_path / "masks/mnms1_abc.npz") as masks:
+        for name in row["methods"]:
+            np.testing.assert_array_equal(masks[name], masks["gt"])
+    monkeypatch.setattr(r, "load_mnms_case", lambda *a, **k: pytest.fail("recomputed"))
+    assert r.run(args)["complete"]
