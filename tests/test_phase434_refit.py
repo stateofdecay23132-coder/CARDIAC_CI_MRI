@@ -115,3 +115,63 @@ def test_static_identity_and_rejected_inputs():
         refit_amplitude(k, m, s, p, var, x, tau_obs=tau[::-1])
     with pytest.raises(ValueError):
         refit_amplitude(k, m, s, p, var, x[0], tau_obs=tau)
+
+
+@pytest.mark.parametrize("total", [8, 9])
+def test_blind_paired_reconstruction_is_shared_and_invariant(monkeypatch, total):
+    from scripts import run_phase4a_4a3 as runner
+
+    y, x, z, t = np.ogrid[:24, :24, :3, :total]
+    cine = (
+        np.exp(-((y - 12) ** 2 + (x - 10 - z) ** 2) / 50)
+        * (1 + 0.15 * np.cos(2 * np.pi * t / total))
+    ).astype("f")
+    calls = []
+    original = runner.harmonic_sense_at_phases
+
+    def count(*args, **kwargs):
+        calls.append(1)
+        return original(*args, **kwargs)
+
+    seen = []
+    joint = runner._joint_methods
+
+    def inspect(observed, *args, **kw):
+        seen.append(observed.copy())
+        return joint(observed, *args, **kw)
+
+    monkeypatch.setattr(runner, "harmonic_sense_at_phases", count)
+    monkeypatch.setattr(runner, "_joint_methods", inspect)
+    kw = {
+        "holdouts": ["joint_spatiotemporal"],
+        "steps": (1, 1),
+        "device": "cpu",
+        "roi": (0, 24, 0, 24),
+    }
+
+    def run(img, **opts):
+        return runner.evaluate_multicoil("sim", img, (1.0, 1.3, 8.0), **kw, **opts)[0]
+
+    monkeypatch.setattr(
+        runner,
+        "_method_specs",
+        lambda *_: (("metamorphosis_magnitude", "metamorphosis_magnitude", False),),
+    )
+    base = run(cine)
+    calls.clear()
+    res = run(cine, paired_refit=True)
+    assert len(calls) == 2
+    for k in ("psnr_roi", "hfen_roi", "ssim_roi"):
+        assert (
+            base["methods"]["metamorphosis_magnitude"][k]
+            == res["methods"]["metamorphosis_magnitude_physical"][k]
+        )
+    assert not np.array_equal(seen[1], seen[2])
+    cine[:, :, 1, :] += 100
+    cine[:, :, :, 1::2] *= 10
+    run(cine, paired_refit=True)
+    np.testing.assert_array_equal(seen[0], seen[1])
+    np.testing.assert_array_equal(seen[1], seen[3])
+    np.testing.assert_array_equal(seen[2], seen[4])
+    with pytest.raises(ValueError, match="physical joint"):
+        run(cine, paired_refit=True, phase_grid="index")

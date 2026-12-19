@@ -52,6 +52,7 @@ from inr4d.models.nnunet2d import (
     load_nnunet_acdc_2d,
     predict_volume_4d_nnunet,
 )
+from inr4d.recon.amplitude_refit import refit_amplitude
 from inr4d.recon.harmonic_grid import harmonic_sense_at_phases
 from inr4d.recon.harmonic_sense import harmonic_sense
 from inr4d.recon.metamorphosis4d import (
@@ -121,6 +122,7 @@ SOURCE_SHA_FILES = (
     "src/inr4d/recon/phase4a_temporal.py",
     "src/inr4d/recon/harmonic_sense.py",
     "src/inr4d/recon/harmonic_grid.py",
+    "src/inr4d/recon/amplitude_refit.py",
     "src/inr4d/recon/multicoil.py",
     "src/inr4d/recon/vamp.py",
     "scripts/run_phase4a_4a3.py",
@@ -832,7 +834,9 @@ def _paired_comparisons(records: list[dict]) -> dict:
         by_key.setdefault(key, []).append(rec)
     out: dict[str, dict] = {}
     for (mode, holdout), recs in by_key.items():
-        if mode == "multicoil_R8x" and "metamorphosis_magnitude_index" in recs[0]["methods"]:
+        if mode == "multicoil_R8x" and "metamorphosis_magnitude_refit" in recs[0]["methods"]:
+            pairs = (("metamorphosis_magnitude_refit", "metamorphosis_magnitude_physical"),)
+        elif mode == "multicoil_R8x" and "metamorphosis_magnitude_index" in recs[0]["methods"]:
             pairs = (("metamorphosis_magnitude_physical", "metamorphosis_magnitude_index"),)
         elif mode == "multicoil_R8x":
             pairs = (
@@ -1173,9 +1177,13 @@ def _reconstruct_multicoil_observed(
     return _reconstruct_grids(sim_slices, device, {"single": tau_obs})["single"]
 
 
-def _reconstruct_grids(sim_slices, device, grids, *, diagnostics=None):
+def _reconstruct_grids(sim_slices, device, grids, *, diagnostics=None, paired_refit=False):
     """Share exactly the same calibration, pilot and sampled data across clocks."""
     xs = {key: [] for key in grids}
+    if paired_refit:
+        if set(grids) != {"physical"} or grids["physical"] is None:
+            raise ValueError("Refit requires a single physical baseline")
+        xs["refit"] = []
     for item in sorted(sim_slices, key=lambda d: d["z_idx"]):
         k_under = item["k_under"]
         mask = item["mask"]
@@ -1220,11 +1228,22 @@ def _reconstruct_grids(sim_slices, device, grids, *, diagnostics=None):
             if not np.isfinite(x_hat).all():
                 raise FloatingPointError("Nonfinite multicoil reconstruction")
             xs[key].append(x_hat)
+            if paired_refit:
+                # Same whitening, maps, noise, FISTA pilot and harmonic solve.
+                refit = refit_amplitude(
+                    *args, solution["reconstructed"], tau_obs=tau_obs, device=device
+                )
+                refined = (refit.pop("reconstructed") * gain[..., None]).astype(np.complex64)
+                if not np.isfinite(refined).all():
+                    raise FloatingPointError("Nonfinite amplitude refit after gain correction")
+                xs["refit"].append(refined)
+                if diagnostics is not None:
+                    diagnostics.setdefault("refit", []).append({"z_idx": int(item["z_idx"]), **refit})
     return {key: np.stack(values, axis=2) for key, values in xs.items()}
 
 
 def _joint_methods(x_obs, vol, spacing, z_obs_idx, z_hid_idx, t_obs_idx, t_hid_idx,
-                   methods, steps, device, roi, clinical_ctx):
+                   methods, steps, device, roi, clinical_ctx, *, seg_anchor=None):
     """Evaluate one reconstruction against the same four coordinate subsets."""
     D, T = vol.shape[2:]
     sz = float(spacing[2])
@@ -1238,7 +1257,7 @@ def _joint_methods(x_obs, vol, spacing, z_obs_idx, z_hid_idx, t_obs_idx, t_hid_i
     gt_zobs = gt_full[:, :, z_obs_idx, :]
     gt_zhid = gt_full[:, :, z_hid_idx, :]
     pred_zobs_full = np.abs(x_full).astype(np.float32)
-    joint_ctx = _segmentation_context(clinical_ctx, x_obs)
+    joint_ctx = _segmentation_context(clinical_ctx, x_obs if seg_anchor is None else seg_anchor)
     q_zobs_tobs = _metrics_dict(
         pred_zobs_full[:, :, :, t_obs_idx],
         gt_zobs[:, :, :, t_obs_idx],
@@ -1306,10 +1325,16 @@ def evaluate_multicoil(
     centre: str = "Dijon",
     dataset: str = "acdc",
     phase_grid: str = "physical",
+    paired_refit: bool = False,
 ) -> list[dict]:
     if phase_grid not in ("index", "physical", "paired"):
         raise ValueError("Unknown harmonic phase grid")
     H, W, D, T = vol.shape
+    if paired_refit and (
+        phase_grid != "physical" or holdouts != ["joint_spatiotemporal"] or include_aligned
+        or (clinical_ctx and clinical_ctx.get("core"))
+    ):
+        raise ValueError("Amplitude comparison requires the physical joint protocol only")
     if phase_grid == "paired" and (holdouts != ["joint_spatiotemporal"] or T % 2 == 0):
         raise ValueError("Paired clock pilot requires joint holdout and an odd frame count")
     methods = _method_specs(True, include_aligned)
@@ -1404,7 +1429,13 @@ def evaluate_multicoil(
             nonuniform = phase_grid == "physical" and T % 2 == 1
             row["harmonic_grid"] = "nonuniform" if nonuniform else "fft"
             row["tau_obs"] = tau_obs.tolist()
-            if phase_grid == "paired":
+            if paired_refit:
+                row["solver_diagnostics"] = {}
+                grids = _reconstruct_grids(
+                    sim, device, {"physical": tau_obs}, paired_refit=True,
+                    diagnostics=row["solver_diagnostics"],
+                )
+            elif phase_grid == "paired":
                 row["harmonic_grid"] = "paired"
                 row["solver_diagnostics"] = {}
                 grids = _reconstruct_grids(
@@ -1424,6 +1455,7 @@ def evaluate_multicoil(
                 row["methods"].update(_joint_methods(
                     observed, vol, spacing, z_obs_idx, z_hid_idx, t_obs_idx, t_hid_idx,
                     specs, steps, device, roi, clinical_ctx,
+                    seg_anchor=grids.get("physical") if paired_refit else None,
                 ))
             row["z_obs_idx"] = z_obs_idx.tolist()
             row["z_hid_idx"] = z_hid_idx.tolist()
@@ -1716,6 +1748,7 @@ def run(args) -> dict:
     phase_grid = getattr(args, "phase_grid", "physical")
     if phase_grid not in ("physical", "index", "paired"):
         raise ValueError("Unknown harmonic phase grid")
+    paired_refit = bool(getattr(args, "paired_refit", False))
     core = bool(getattr(args, "core", False))
     save_masks = bool(getattr(args, "save_masks", False))
     dataset = str(getattr(args, "dataset", "acdc"))
@@ -1748,10 +1781,12 @@ def run(args) -> dict:
     if max_minutes < 0:
         raise ValueError("--max-minutes must be >= 0")
 
-    if phase_grid == "paired" and (
+    if paired_refit and (phase_grid != "physical" or seg_norm != "observed"):
+        raise ValueError("Amplitude comparison requires physical phases and observed normalization")
+    if (phase_grid == "paired" or paired_refit) and (
         core or include_aligned or modes != ["multicoil_R8x"] or holdouts != ["joint_spatiotemporal"]
     ):
-        raise ValueError("Paired clock pilot requires multicoil_R8x joint only, without --core or --include-aligned")
+        raise ValueError("Paired pilot requires multicoil_R8x joint only, without --core or --include-aligned")
     if core and (not clinical or modes != ["multicoil_R8x"] or include_aligned):
         raise ValueError("--core requires clinical multicoil_R8x without aligned variants")
     if save_masks and (not clinical or len(modes) != 1 or len(holdouts) != 1 or "temporal_only" in holdouts):
@@ -1853,10 +1888,14 @@ def run(args) -> dict:
         "patients": patients,
     }
     provenance["phase_grid"] = phase_grid
+    provenance["paired_refit"] = paired_refit
+    if paired_refit:
+        provenance["seg_anchor"] = "physical"
     if clinical:
         provenance.update(core=core, save_masks=save_masks, seg_normalization=seg_norm,
                           weights_sha256=hashlib.sha256(Path(ckpt).read_bytes()).hexdigest())
     cfg = {
+        "paired_refit": paired_refit,
         "phase_grid": phase_grid,
         "seg_normalization": seg_norm,
         "dataset": dataset,
@@ -1904,7 +1943,7 @@ def run(args) -> dict:
                     f"{prev_prov.get(key)!r} != {provenance[key]!r}; "
                     "start a fresh run directory or pass matching commit"
                 )
-        for key in ("core", "save_masks", "weights_sha256", "phase_grid", "seg_normalization"):
+        for key in ("core", "save_masks", "weights_sha256", "phase_grid", "seg_normalization", "paired_refit"):
             if prev_prov.get(key) != provenance.get(key):
                 raise ValueError(f"Resume mismatch for {key}")
         by_patient = {
@@ -1932,7 +1971,7 @@ def run(args) -> dict:
         _atomic_write_json(
             ckpt_path,
             {
-                "stage": "4A.3.2",
+                "stage": "4A.3.4" if paired_refit else "4A.3.2",
                 "config": cfg,
                 "provenance": provenance,
                 "by_patient": by_patient,
@@ -2049,7 +2088,7 @@ def run(args) -> dict:
             )
         if "multicoil_R8x" in modes:
             patient_records += evaluate_multicoil(
-                patient, vol, spacing, phase_grid=phase_grid,
+                patient, vol, spacing, phase_grid=phase_grid, paired_refit=paired_refit,
                 holdouts=holdouts, steps=steps, device=device, roi=roi,
                 pathology=pathology, include_aligned=include_aligned,
                 clinical_ctx=clinical_ctx,
@@ -2101,7 +2140,7 @@ def run(args) -> dict:
     for pid in patients:
         records += by_patient.get(pid, [])
     payload = {
-        "stage": "4A.3.2",
+        "stage": "4A.3.4" if paired_refit else "4A.3.2",
         "dataset": dataset,
         "clinical": clinical,
         "include_aligned": include_aligned,
@@ -2134,6 +2173,8 @@ def main():
                         help="Anchor segmentation to observed inputs or use the original volume z-score")
     parser.add_argument("--phase-grid", choices=("physical", "index", "paired"), default="physical",
                         help="Observed times, 4A.3.1 FFT, or both with Metamorphosis magnitude only")
+    parser.add_argument("--paired-refit", action="store_true",
+                        help="Share physical SENSE across baseline and amplitude refit in joint R8x")
     parser.add_argument("--core", action="store_true")
     parser.add_argument("--save-masks", action="store_true")
     parser.add_argument("--clinical", action="store_true")

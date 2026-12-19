@@ -26,7 +26,8 @@ def test_pilot_selection_is_fixed_by_vendor_and_header():
         pilot.select_cases(cases, lambda _: 30)
 
 
-def test_drive_pilot_and_resume(tmp_path, monkeypatch):
+@pytest.mark.parametrize("paired_refit", [False, True])
+def test_drive_pilot_and_resume(tmp_path, monkeypatch, paired_refit):
     inputs = tmp_path / "phase431/inputs"
     cache = inputs / "mnms"
     cache.mkdir(parents=True)
@@ -65,9 +66,11 @@ def test_drive_pilot_and_resume(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(pilot, "FILES", manifest)
     monkeypatch.setattr(pilot, "COHORT", runner._cohort_sha256(signature))
-    monkeypatch.setattr(sys, "argv", ["pilot", str(tmp_path)])
+    argv = ["pilot", str(tmp_path)] + (["--paired-refit"] if paired_refit else [])
+    monkeypatch.setattr(sys, "argv", argv)
     pilot.main()
     assert not (tmp_path / "phase432").exists()
+    assert not (tmp_path / "phase434").exists()
     monkeypatch.setattr(pilot.torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(pilot.torch.cuda, "get_device_name", lambda: "test")
     monkeypatch.setattr(pilot.torch.cuda, "empty_cache", lambda: None)
@@ -95,20 +98,27 @@ def test_drive_pilot_and_resume(tmp_path, monkeypatch):
             runner.main()
 
     monkeypatch.setattr(pilot.subprocess, "run", launch)
-    monkeypatch.setattr(sys, "argv", ["pilot", str(tmp_path), "--run"])
+    monkeypatch.setattr(sys, "argv", argv + ["--run"])
     pilot.main()
     assert calls == [0.5] * 9  # 3 patients x 3 observed sections, shared across clocks
-    dest = tmp_path / "phase432/paired_t25"
+    dest = tmp_path / ("phase434" if paired_refit else "phase432") / "paired_t25"
+    assert not (tmp_path / ("phase432" if paired_refit else "phase434")).exists()
     with zipfile.ZipFile(dest / "reports.zip") as z:
         assert set(z.namelist()) == {"phase4a_4a3_dev.json", "PHASE4A_4A3_DEV_REPORT.md"}
         data = json.loads(z.read("phase4a_4a3_dev.json"))
         paired = data["summary"]["paired_comparisons"]["multicoil_R8x"]["joint_spatiotemporal"]
-        assert (
-            paired["psnr_roi"]["metamorphosis_magnitude_physical - metamorphosis_magnitude_index"][
-                "n_valid"
-            ]
-            == 3
-        )
+        if paired_refit:
+            assert data["stage"] == "4A.3.4"
+            assert data["provenance"]["seg_anchor"] == "physical"
+            key = "metamorphosis_magnitude_refit - metamorphosis_magnitude_physical"
+            for row in data["records"]:
+                a, b = (row["methods"][m] for m in key.split(" - "))
+                assert a["observed_zscore"] == b["observed_zscore"]
+                assert len(row["solver_diagnostics"]["refit"]) == 3
+        else:
+            assert data["stage"] == "4A.3.2"
+            key = "metamorphosis_magnitude_physical - metamorphosis_magnitude_index"
+        assert paired["psnr_roi"][key]["n_valid"] == 3
     pilot.main()
     assert len(calls) == 9
     # A partial Drive write must invalidate only the affected patient.

@@ -89,7 +89,9 @@ def verify_profiles(dest, report):
                         )
 
 
-def export(dest, expected):
+def export(dest, expected, *, paired_refit=False):
+    branches = ("physical", "refit") if paired_refit else ("index", "physical")
+    methods = tuple(f"metamorphosis_magnitude_{b}" for b in branches)
     report = dest / "phase4a_4a3_dev.json"
     data = json.loads(report.read_text())
     prov = data["provenance"]
@@ -97,33 +99,61 @@ def export(dest, expected):
         not data["complete"]
         or data["completed_patients"] != 3
         or len(data["records"]) != 3
-        or prov["phase_grid"] != "paired"
+        or prov["phase_grid"] != ("physical" if paired_refit else "paired")
+        or prov.get("paired_refit", False) != paired_refit
+        or prov["seg_normalization"] != "observed"
         or prov["weights_sha256"] != NN_SHA
         or sorted(r["patient"] for r in data["records"]) != sorted(expected)
-        or any(set(r["methods"]) != set(METHODS) for r in data["records"])
+        or any(set(r["methods"]) != set(methods) for r in data["records"])
     ):
         raise ValueError("Incomplete paired pilot")
     verify_profiles(dest, data)
-    for clock in ("index", "physical"):
-        residuals = [
-            q["relative_normal_residual"]
-            for row in data["records"]
-            for q in row["solver_diagnostics"][clock]
-        ]
-        print(f"{clock}: max relative normal-equation residual {max(residuals):.3g}", flush=True)
+    if paired_refit:
+        if prov.get("seg_anchor") != "physical":
+            raise ValueError("Missing shared segmentation calibration")
+        for row in data["records"]:
+            a, b = (row["methods"][key] for key in methods)
+            if a["observed_zscore"] != b["observed_zscore"]:
+                raise ValueError("Branches used different normalization")
+            for key in branches:
+                diag = row["solver_diagnostics"][key]
+                if [q["z_idx"] for q in diag] != row["z_obs_idx"]:
+                    raise ValueError("Incomplete solver diagnostics")
+            for q in row["solver_diagnostics"]["refit"]:
+                if not (0 <= q["step"] <= 1 and q["objective_reduction"] >= 0):
+                    raise ValueError("Invalid refit descent")
+    for clock in branches:
+        field = (
+            "unconstrained_relative_residual" if clock == "refit" else "relative_normal_residual"
+        )
+        residuals = [q[field] for row in data["records"] for q in row["solver_diagnostics"][clock]]
+        if not np.isfinite(residuals).all():
+            raise ValueError("Nonfinite solver residual")
+        print(f"{clock}: max {field} {max(residuals):.3g}", flush=True)
     with zipfile.ZipFile(dest / "reports.part", "w", zipfile.ZIP_DEFLATED) as z:
         for src in (report, dest / "PHASE4A_4A3_DEV_REPORT.md"):
             z.write(src, src.name)
     os.replace(dest / "reports.part", dest / "reports.zip")
-    for metric in ("psnr_roi", "hidden_mean_dice_3d", "abs_lv_ef_err_auto_pp"):
-        a, b = METHODS
+    metrics = ("psnr_roi", "hidden_mean_dice_3d", "abs_lv_ef_err_auto_pp")
+    if paired_refit:
+        metrics += (
+            "hfen_roi",
+            "hidden_lv_dice_3d",
+            "hidden_mean_hd95_mm",
+            "abs_lv_ef_err_oracle_pp",
+            "abs_rv_ef_err_auto_pp",
+            "abs_lv_edv_err_ml",
+            "abs_lv_esv_err_ml",
+        )
+    for metric in metrics:
+        a, b = methods
         changes = []
         for row in data["records"]:
             before, after = (row["methods"][k][metric] for k in (a, b))
             if before is not None and after is not None:
                 changes.append(after - before)
         print(
-            f"physical - index: {metric}, n={len(changes)}/3, deltas={np.round(changes, 5)}",
+            f"{branches[1]} - {branches[0]}: {metric}, n={len(changes)}/3, deltas={np.round(changes, 5)}",
             flush=True,
         )
     print("Verified 3/3. Private results:", dest / "reports.zip", flush=True)
@@ -135,6 +165,11 @@ def main():
         "project", type=Path, help="Drive CARDIAC_CI_MRI folder containing phase431"
     )
     parser.add_argument("--run", action="store_true", help="Use CUDA. Default: cache check only.")
+    parser.add_argument(
+        "--paired-refit",
+        action="store_true",
+        help="Run the separate 4A.3.4 physical vs amplitude comparison.",
+    )
     args = parser.parse_args()
     project = args.project.resolve()
     if args.run and not torch.cuda.is_available():
@@ -142,7 +177,7 @@ def main():
     inputs = project / "phase431" / "inputs"
     cache = inputs / "mnms"
     weights = inputs / "nnunet" / MEMBER
-    dest = project / "phase432" / "paired_t25"
+    dest = project / ("phase434" if args.paired_refit else "phase432") / "paired_t25"
     print("Checking cached Task027 and cohort. No Kaggle or Zenodo downloads.", flush=True)
     if not weights.is_file() or hashlib.sha256(weights.read_bytes()).hexdigest() != NN_SHA:
         raise ValueError("Missing or inconsistent cached checkpoint. Check the phase431 folder.")
@@ -186,7 +221,8 @@ def main():
                 "--steps",
                 "30,30",
                 "--phase-grid",
-                "paired",
+                "physical" if args.paired_refit else "paired",
+                *(["--paired-refit"] if args.paired_refit else []),
                 "--seg-normalization",
                 "observed",
                 "--modes",
@@ -200,7 +236,7 @@ def main():
             ],
             check=True,
         )
-    export(dest, expected)
+    export(dest, expected, paired_refit=args.paired_refit)
 
 
 if __name__ == "__main__":
