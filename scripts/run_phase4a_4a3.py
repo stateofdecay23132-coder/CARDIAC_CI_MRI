@@ -1184,11 +1184,11 @@ def _reconstruct_grids(sim_slices, device, grids, *, diagnostics=None):
     for item in sorted(sim_slices, key=lambda d: d["z_idx"]):
         k_under = item["k_under"]
         mask = item["mask"]
-        k_w, w_mat, sigma = prewhiten_multicoil_kspace(k_under, noise_samples=None)
+        k_w, w_mat, sigma = prewhiten_multicoil_kspace(k_under, noise_samples=None, mask=mask)
         if not np.isfinite(sigma) or float(sigma) <= 0.0:
             raise ValueError("No positive thermal noise estimate after prewhitening")
         smaps = estimate_coil_maps_walsh(
-            k_w, is_kspace=True, kernel_size=9, device=device
+            k_w, is_kspace=True, kernel_size=9, device=device, mask=mask
         )
         noise_var = float(sigma) ** 2
         pilot = llr_gd_fista_step_recon(

@@ -51,16 +51,19 @@ def prewhiten_multicoil_kspace(
     noise_samples: np.ndarray | None = None,
     corner_frac: float = 0.12,
     shrink: float = 0.02,
+    *,
+    mask: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray, float]:
-    """Pre-whiten multi-coil k-space [C, H, W, T] so coil noise is i.i.d. CN(0, 1).
+    """Estimate coil whitening and noise scale from a prescan or outer readout.
 
     Parameters
     ----------
     kspace        : complex array [C, H, W, T]
     noise_samples : optional complex array [C, N_noise] from scanner noise prescan.
-                    If None, estimates noise from the 4 outer high-frequency k-space corners.
-    corner_frac   : fraction of H and W taken in each of the 4 outer k-space corners if no prescan.
-    shrink        : small Ledoit-Wolf diagonal shrinkage on Psi for numerical stability.
+                    If unavailable, use acquired samples on both outer readout margins.
+    corner_frac   : fraction of W for each margin (limited to 10% with a 4-pixel minimum).
+    shrink        : diagonal shrinkage on Psi for numerical stability.
+    mask          : acquisition mask [H,W,T]. If omitted, assumes zero-filled input.
 
     Returns
     -------
@@ -68,21 +71,36 @@ def prewhiten_multicoil_kspace(
     W_mat   : whitening matrix Psi^{-1/2} in C^{C x C}
     sigma_w : post-whitening noise std (= 1.0 if noise_samples/corners are non-zero, else 0.0)
     """
-    k = np.asarray(kspace, dtype=np.complex128)
+    k = np.asarray(kspace)
     C, H, W, T = k.shape
+    ew = max(4, int(round(W * min(corner_frac, 0.10))))
+    if mask is not None:
+        mask = np.asarray(mask, dtype=bool)
+        if mask.shape != (H, W, T):
+            raise ValueError("Acquisition mask must match k-space [H,W,T]")
+        k = np.where(mask[None], k, 0)
+    k = np.asarray(k, dtype=np.complex128)
+    if not np.isfinite(k).all():
+        raise ValueError("Nonfinite acquired k-space")
 
-    if noise_samples is not None and noise_samples.size >= C * 16:
+    def outer_samples(data):
+        edges = np.concatenate([
+            data[:, :, :ew, :].reshape(C, -1),
+            data[:, :, -ew:, :].reshape(C, -1),
+        ], axis=1)
+        if mask is not None:
+            acquired = np.concatenate([mask[:, :ew, :].ravel(), mask[:, -ew:, :].ravel()])
+        else:
+            acquired = np.sum(np.abs(edges) ** 2, axis=0) > 1e-24
+        return edges[:, acquired]
+
+    prescan = noise_samples is not None and noise_samples.size >= C * 16
+    if prescan:
         N_mat = np.asarray(noise_samples, dtype=np.complex128).reshape(C, -1)
     else:
-        # Use outer readout |k_x| margins across ALL acquired k_y lines (1D Cartesian readout is
-        # always 100% sampled, giving 5,000-10,000+ noise samples even at R=12x vs ~400 in 4 corners)
-        ew = max(4, int(round(W * min(corner_frac, 0.10))))
-        edges = np.concatenate([
-            k[:, :, :ew, :].reshape(C, -1),
-            k[:, :, -ew:, :].reshape(C, -1),
-        ], axis=1)
-        nz = np.sum(np.abs(edges) ** 2, axis=0) > 1e-24
-        N_mat = edges[:, nz] if np.sum(nz) >= C * 8 else edges
+        N_mat = outer_samples(k)
+    if N_mat.shape[1] < 2:
+        return k.astype(np.complex64), np.eye(C, dtype=np.complex128), 0.0
 
     N_mat = N_mat - N_mat.mean(axis=1, keepdims=True)
     n_pts = max(N_mat.shape[1] - 1, 1)
@@ -105,14 +123,8 @@ def prewhiten_multicoil_kspace(
     # Keep the exact off-diagonal coil decorrelation from Psi^{-1/2}, and calibrate the scalar
     # noise variance against outer readout |k_x| edges across ALL acquired k_y lines (thousands of
     # samples even at R=12x) so E[|noise|^2] == 1.0!
-    if noise_samples is not None:
-        ew = max(4, int(round(W * min(corner_frac, 0.10))))
-        wc = np.concatenate([
-            k_white[:, :, :ew, :].reshape(C, -1),
-            k_white[:, :, -ew:, :].reshape(C, -1),
-        ], axis=1)
-        nz = np.sum(np.abs(wc) ** 2, axis=0) > 1e-24
-        wc_nz = wc[:, nz] if np.sum(nz) >= C * 8 else wc
+    if prescan:
+        wc_nz = outer_samples(k_white)
         if wc_nz.size > 0:
             # Robust median-based scalar calibration (immune to occasional signal leakage)
             # For circular CN(0, sigma^2), median(|z|^2) = sigma^2 * ln(2)
@@ -132,6 +144,8 @@ def estimate_coil_maps_walsh(
     kernel_size: int = 9,
     acs_window: bool = True,
     device: str | torch.device = "cpu",
+    *,
+    mask: np.ndarray | None = None,
 ) -> np.ndarray:
     """Estimate smooth complex coil sensitivity maps S [C, H, W] via Walsh's eigenvector method.
 
@@ -140,10 +154,16 @@ def estimate_coil_maps_walsh(
     C x C spatial covariance matrix at each pixel, phase-aligned to the first coil / mean phase.
     """
     arr = np.asarray(kspace_or_imgs, dtype=np.complex64)
+    if mask is not None:
+        mask = np.asarray(mask, dtype=bool)
+        if not is_kspace or arr.ndim != 4 or mask.shape != arr.shape[1:]:
+            raise ValueError("Mask requires k-space [C,H,W,T] with matching [H,W,T]")
+        arr = np.where(mask[None], arr, 0)
     if arr.ndim == 4:
         # [C, H, W, T] -> temporal average (for undersampled k-space, divide by hit count if masked)
         if is_kspace:
-            hits = (np.abs(arr) > 0).sum(axis=-1)
+            # A measured zero is a hit, even if only one coil reads zero.
+            hits = (np.abs(arr) > 0).sum(axis=-1) if mask is None else mask.sum(axis=-1)
             k_avg = arr.sum(axis=-1) / np.maximum(hits, 1)
             if acs_window:
                 H, W = k_avg.shape[1], k_avg.shape[2]
@@ -306,6 +326,8 @@ class MultiCoilKTOperator:
         smaps : complex tensor [C, H, W]
         mask  : bool tensor [H, W, T]
         """
+        if smaps.ndim != 3 or mask.ndim != 3 or smaps.shape[1:] != mask.shape[:2]:
+            raise ValueError("Expected matching maps [C,H,W] and mask [H,W,T]")
         self.smaps = smaps                                     # [C, H, W]
         self.smaps_conj = smaps.conj()
         self.mask = mask                                       # [H, W, T] bool
@@ -314,6 +336,8 @@ class MultiCoilKTOperator:
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """A(x): [H, W, T] (or [B, H, W, T]) -> [C, H, W, T] (or [B, C, H, W, T])."""
+        if x.ndim not in (3, 4) or x.shape[-3:] != self.mask.shape:
+            raise ValueError("Image and acquisition mask must share [H,W,T]")
         if x.ndim == 3:
             cx = self.smaps.unsqueeze(-1) * x.unsqueeze(0)     # [C, H, W, T]
             k = fft2c_torch(cx, dims=(-3, -2))
@@ -325,6 +349,8 @@ class MultiCoilKTOperator:
 
     def adjoint(self, y: torch.Tensor) -> torch.Tensor:
         """A^H(y): [C, H, W, T] (or [B, C, H, W, T]) -> [H, W, T] (or [B, H, W, T])."""
+        if y.ndim not in (4, 5) or y.shape[-4:] != (self.C, self.H, self.W, self.T):
+            raise ValueError("K-space must match [C,H,W,T] of the acquisition")
         if y.ndim == 4:
             ym = torch.where(self.mask.unsqueeze(0), y, torch.zeros_like(y))
             imgs = ifft2c_torch(ym, dims=(-3, -2))

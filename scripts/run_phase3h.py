@@ -86,11 +86,11 @@ def val_split(mask):
 
 def measure(raw, noise, mask, dev):
     """Only these preprocessed observations reach either solver."""
-    selected = np.where(mask[None], raw, 0).astype(np.complex64)
-    k, w, sigma = prewhiten_multicoil_kspace(selected, noise_samples=noise)
+    k, w, sigma = prewhiten_multicoil_kspace(np.asarray(raw, dtype=np.complex64),
+                                            noise_samples=noise, mask=mask)
     if sigma <= 0:
         raise ValueError("No thermal noise estimate")
-    s = estimate_coil_maps_walsh(k, is_kspace=True, kernel_size=9, device=dev)
+    s = estimate_coil_maps_walsh(k, is_kspace=True, kernel_size=9, device=dev, mask=mask)
     return k, w, s, float(sigma**2)
 
 

@@ -102,45 +102,34 @@ def kt_linear_multicoil_recon(
 ) -> np.ndarray:
     """Temporal linear interpolation with periodic or clamped endpoints + SENSE combine."""
     C, H, W, T = k_under.shape
-    k_est = np.asarray(k_under, dtype=np.complex64).copy()
-    # Detect whether phase encoding is along H (axis 1) or W (axis 2)
-    mask_ht = mask[:, 0, :]
-    if mask_ht.all() and not mask[0, :, :].all():
-        # Phase encode along W
-        mask_wt = mask[0, :, :]
-        for col in range(W):
-            obs = np.where(mask_wt[col])[0]
-            if len(obs) == 0 or len(obs) == T:
-                continue
-            obs_ext = np.concatenate([[obs[-1] - T], obs, [obs[0] + T]])
-            vals = k_est[:, :, col, :][..., obs]               # [C, H, len(obs)]
-            vals_ext = np.concatenate([vals[..., -1:], vals, vals[..., :1]], axis=-1)
-            miss = np.where(~mask_wt[col])[0]
-            query = miss if periodic else np.clip(miss, obs[0], obs[-1])
-            hi = np.searchsorted(obs_ext, query, side="left")
-            lo = hi - 1
-            alpha = (query - obs_ext[lo]) / np.maximum(obs_ext[hi] - obs_ext[lo], 1.0)
-            interp = (1.0 - alpha[None, None, :]) * vals_ext[..., lo] + alpha[None, None, :] * vals_ext[..., hi]
-            col_buf = k_est[:, :, col, :]
-            col_buf[..., miss] = interp
-            k_est[:, :, col, :] = col_buf
+    m = np.asarray(mask, dtype=bool)
+    if m.shape != (H, W, T) or smaps.shape != (C, H, W):
+        raise ValueError("Expected matching k-space [C,H,W,T], mask [H,W,T] and maps [C,H,W]")
+    k_est = np.where(m[None], k_under, 0).astype(np.complex64, copy=False)
+    if not np.isfinite(k_est).all():
+        raise ValueError("Nonfinite acquired k-space")
+
+    # A never-acquired time course stays zero. Infer the readout axis from
+    # constancy along the whole line, independent of the first PE line.
+    if np.all(m == m[:, :1, :]):
+        lines = ((k_est[:, i, :, :], m[i, 0]) for i in range(H))
+    elif np.all(m == m[:1, :, :]):
+        lines = ((k_est[:, :, j, :], m[0, j]) for j in range(W))
     else:
-        for row in range(H):
-            obs = np.where(mask_ht[row])[0]
-            if len(obs) == 0 or len(obs) == T:
-                continue
-            obs_ext = np.concatenate([[obs[-1] - T], obs, [obs[0] + T]])
-            vals = k_est[:, row, :, :][..., obs]               # [C, W, len(obs)]
-            vals_ext = np.concatenate([vals[..., -1:], vals, vals[..., :1]], axis=-1)
-            miss = np.where(~mask_ht[row])[0]
-            query = miss if periodic else np.clip(miss, obs[0], obs[-1])
-            hi = np.searchsorted(obs_ext, query, side="left")
-            lo = hi - 1
-            alpha = (query - obs_ext[lo]) / np.maximum(obs_ext[hi] - obs_ext[lo], 1.0)
-            interp = (1.0 - alpha[None, None, :]) * vals_ext[..., lo] + alpha[None, None, :] * vals_ext[..., hi]
-            row_buf = k_est[:, row, :, :]
-            row_buf[..., miss] = interp
-            k_est[:, row, :, :] = row_buf
+        lines = ((k_est[:, i:i + 1, j, :], m[i, j]) for i in range(H) for j in range(W))
+    for line, acquired in lines:
+        obs = np.flatnonzero(acquired)
+        if len(obs) == 0 or len(obs) == T:
+            continue
+        obs_ext = np.concatenate([[obs[-1] - T], obs, [obs[0] + T]])
+        vals = line[..., obs]
+        vals_ext = np.concatenate([vals[..., -1:], vals, vals[..., :1]], axis=-1)
+        miss = np.flatnonzero(~acquired)
+        query = miss if periodic else np.clip(miss, obs[0], obs[-1])
+        hi = np.searchsorted(obs_ext, query, side="left")
+        lo = hi - 1
+        alpha = (query - obs_ext[lo]) / np.maximum(obs_ext[hi] - obs_ext[lo], 1.0)
+        line[..., miss] = (1.0 - alpha) * vals_ext[..., lo] + alpha * vals_ext[..., hi]
 
     dev = torch.device(device)
     s_t = torch.as_tensor(smaps, dtype=torch.complex64, device=dev)
@@ -697,7 +686,7 @@ def kt_pca_multicoil_recon(
     """Clinical-standard Multi-Coil k-t PCA (Pedersen et al., MRM 2009) dynamic MRI baseline.
 
     Estimates the dominant temporal principal basis V_K in C^{T x K} strictly from the
-    low-resolution central ACS training data (zero leakage), then solves the multi-coil
+    fully sampled lines (or all acquired samples if too few lines), then solves the multi-coil
     SENSE data-consistent temporal-subspace problem min_U 0.5 ||A(U V_K^H) - y||_2^2 + lam ||U||_2^2
     via warm-started Conjugate Gradient.
     """
@@ -710,13 +699,14 @@ def kt_pca_multicoil_recon(
     Ahy = op.adjoint(y_t)
 
     C, H, W, T = k_under.shape
-    # 1. Extract fully-sampled central ACS training data across all frames
-    ky_all_t = m_t[:, 0, :].all(dim=-1)
+    # Restrict PCA itself, even with a caller-supplied initial iterate.
+    k_train = torch.where(m_t[None], y_t, 0)
+    ky_all_t = m_t.all(dim=(1, 2))
+    kx_all_t = m_t.all(dim=(0, 2))
     if int(ky_all_t.sum().item()) >= 4:
-        k_train = torch.where(ky_all_t[None, :, None, None], y_t, torch.zeros_like(y_t))
-    else:
-        # Mild low-pass fallback if no line is sampled in 100% of frames
-        k_train = y_t
+        k_train = torch.where(ky_all_t[None, :, None, None], k_train, 0)
+    elif int(kx_all_t.sum().item()) >= 4:
+        k_train = torch.where(kx_all_t[None, None, :, None], k_train, 0)
     img_train = (s_t.conj().unsqueeze(-1) * ifft2c_torch(k_train, dims=(-3, -2))).sum(dim=0)  # [H, W, T]
 
     # Temporal PCA via T x T covariance of ACS training images (complex64 for fast T4 throughput)
@@ -875,8 +865,8 @@ def select_step_isolated_kspace(
     train_mask = mask_arr & (~val_mask)
 
     k_tr_raw = np.where(train_mask[None], k_raw_arr, 0.0).astype(np.complex64)
-    k_tr_w, W_tr, sigma_tr = prewhiten_multicoil_kspace(k_tr_raw, noise_samples=noise_samples)
-    sm_tr = estimate_coil_maps_walsh(k_tr_w, is_kspace=True, kernel_size=9, device=dev)
+    k_tr_w, W_tr, sigma_tr = prewhiten_multicoil_kspace(k_tr_raw, noise_samples=noise_samples, mask=train_mask)
+    sm_tr = estimate_coil_maps_walsh(k_tr_w, is_kspace=True, kernel_size=9, device=dev, mask=train_mask)
     k_val_raw = np.where(val_mask[None], k_raw_arr, 0.0).astype(np.complex64)
     k_val_w = np.einsum("ij,jhwt->ihwt", W_tr, k_val_raw).astype(np.complex64)
     analysis_noise_var = float(sigma_tr ** 2) if sigma_tr > 0 else 1.0
