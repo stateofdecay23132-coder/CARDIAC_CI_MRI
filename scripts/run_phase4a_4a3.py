@@ -437,11 +437,21 @@ def _geometry_scores(
 ) -> dict:
     """Exact 3D Dice/HD95 for RV/MYO/LV averaged over expert ED and ES frames."""
     sp = tuple(float(s) for s in spacing)
+    if (pred_4d.ndim != 4 or pred_4d.shape[:3] != gt_ed.shape or gt_ed.shape != gt_es.shape
+            or len(sp) != 3 or not all(math.isfinite(s) and s > 0 for s in sp)):
+        raise ValueError("Expected matching 3D clinical grids and positive physical spacing")
+    if (ed_idx == es_idx or any(not isinstance(t, (int, np.integer)) or not 0 <= t < pred_4d.shape[3]
+                                for t in (ed_idx, es_idx))):
+        raise ValueError("Expected distinct, in-range ED and ES indices")
     sl = None
     spacing_eval = sp
     irregular = False
     if slice_idx is not None:
-        sl = np.asarray(slice_idx, dtype=int).reshape(-1)
+        sl = np.asarray(slice_idx)
+        if (sl.ndim != 1 or not np.issubdtype(sl.dtype, np.integer)
+                or np.any(sl < 0) or np.any(sl >= pred_4d.shape[2])):
+            raise ValueError("Expected in-range integer slice indices")
+        sl = sl.astype(int)
         if np.any(np.diff(sl) <= 0):
             raise ValueError("Hidden slices must be strictly increasing")
         if sl.size == 0:
@@ -476,11 +486,12 @@ def _geometry_scores(
 
     scores: dict[str, dict] = {}
     missing_seg_count = 0
+    extra_seg_count = 0
     gt_nonempty_count = 0
     for name, code in (("rv", 1), ("myo", 2), ("lv", 3)):
         dices, hd95s = [], []
         gt_nonempty_any = False
-        missed_any = False
+        undefined_distance = False
         for fr, gt3 in ((int(ed_idx), gt_ed), (int(es_idx), gt_es)):
             if sl is None:
                 p_mask = np.asarray(pred_4d[..., fr] == code, dtype=bool)
@@ -489,12 +500,16 @@ def _geometry_scores(
                 p_mask = np.asarray(pred_4d[:, :, sl, fr] == code, dtype=bool)
                 g_mask = np.asarray(gt3[:, :, sl] == code, dtype=bool)
             g_nonempty = bool(g_mask.any())
+            p_nonempty = bool(p_mask.any())
             gt_nonempty_any = gt_nonempty_any or g_nonempty
             if g_nonempty:
                 gt_nonempty_count += 1
-            if g_nonempty and not bool(p_mask.any()):
-                missing_seg_count += 1
-                missed_any = True
+            if g_nonempty != p_nonempty:
+                # A surface has no distance to the empty set. Never report
+                # the other frame alone as a complete ED/ES distance.
+                missing_seg_count += int(g_nonempty)
+                extra_seg_count += int(p_nonempty)
+                undefined_distance = True
                 dices.append(0.0)
                 hd95s.append(float("nan"))
                 continue
@@ -502,9 +517,9 @@ def _geometry_scores(
             dices.append(float(cmp["dice"]))
             hval = float(cmp["hd95"])
             if g_nonempty and not np.isfinite(hval):
-                missed_any = True
+                undefined_distance = True
             hd95s.append(hval)
-        if missed_any:
+        if undefined_distance:
             hd95 = float("nan")
         else:
             valid_h = [h for h in hd95s if np.isfinite(h)]
@@ -513,13 +528,14 @@ def _geometry_scores(
             "dice": float(np.mean(dices)) if dices else float("nan"),
             "hd95": hd95,
             "gt_nonempty": bool(gt_nonempty_any),
+            "undefined_distance": bool(undefined_distance),
         }
     scores["missing_seg_count"] = int(missing_seg_count)
+    scores["extra_seg_count"] = int(extra_seg_count)
     scores["gt_nonempty_count"] = int(gt_nonempty_count)
-    scores["missing_seg_frac"] = float(
-        missing_seg_count / max(gt_nonempty_count, 1)
-    )
-    scores["hd95_all_detected"] = bool(missing_seg_count == 0)
+    scores["missing_seg_frac"] = missing_seg_count / gt_nonempty_count if gt_nonempty_count else float("nan")
+    scores["hd95_all_detected"] = bool(gt_nonempty_count and not any(
+        scores[k]["undefined_distance"] for k in ("rv", "myo", "lv")))
     return scores
 
 
@@ -548,6 +564,8 @@ def _clinical_eval_from_pred(
     )
 
     def _mean_hd95(block: dict) -> float:
+        if not block["hd95_all_detected"]:
+            return float("nan")
         valid = []
         for k in ("rv", "myo", "lv"):
             hval = float(block[k]["hd95"])
@@ -588,6 +606,7 @@ def _clinical_eval_from_pred(
         "lv_hd95_mm": float(full["lv"]["hd95"]),
         "mean_hd95_mm": _mean_hd95(full),
         "missing_seg_count": int(full["missing_seg_count"]),
+        "extra_seg_count": int(full["extra_seg_count"]),
         "gt_nonempty_count": int(full["gt_nonempty_count"]),
         "missing_seg_frac": float(full["missing_seg_frac"]),
         "hd95_all_detected": bool(full["hd95_all_detected"]),
@@ -597,6 +616,7 @@ def _clinical_eval_from_pred(
         "hidden_mean_dice_3d": float(np.mean(hidden_dices)),
         "hidden_mean_hd95_mm": _mean_hd95(hidden),
         "hidden_missing_seg_count": int(hidden["missing_seg_count"]),
+        "hidden_extra_seg_count": int(hidden["extra_seg_count"]),
         "hidden_gt_nonempty_count": int(hidden["gt_nonempty_count"]),
         "hidden_missing_seg_frac": float(hidden["missing_seg_frac"]),
         "hidden_hd95_all_detected": bool(hidden["hd95_all_detected"]),
@@ -771,6 +791,9 @@ CLINICAL_PAIR_METRICS = (
     "abs_lv_esv_err_ml",
     "abs_myo_mass_ed_err_g",
     "missing_seg_frac",
+    "hidden_missing_seg_frac",
+    "extra_seg_count",
+    "hidden_extra_seg_count",
 )
 ALL_PAIR_METRICS = IMAGE_PAIR_METRICS + CLINICAL_PAIR_METRICS
 
@@ -793,6 +816,9 @@ LOWER_IS_BETTER_METRICS = frozenset({
     "abs_myo_mass_ed_err_g",
     "myo_mass_cv_pct",
     "missing_seg_frac",
+    "hidden_missing_seg_frac",
+    "extra_seg_count",
+    "hidden_extra_seg_count",
 })
 
 
@@ -1670,8 +1696,9 @@ def _markdown(payload: dict) -> str:
                     "abs_lv_ef_err_auto_pp | abs_lv_ef_err_oracle_pp | "
                     "abs_rv_ef_err_auto_pp | abs_rv_ef_err_oracle_pp | abs_lv_edv_err_ml | "
                     "abs_lv_esv_err_ml | abs_myo_mass_ed_err_g | "
-                    "missing_seg_frac | QC review (n) | internal gap (n) |",
-                    "|---|" + "---:|" * 18,
+                    "missing_seg_frac | hidden_missing_seg_frac | extra_seg_count | "
+                    "hidden_extra_seg_count | QC review (n) | internal gap (n) |",
+                    "|---|" + "---:|" * 21,
                 ]
                 for name, m in table.items():
                     def gc(k):
@@ -1697,7 +1724,9 @@ def _markdown(payload: dict) -> str:
                         f"{gc('abs_lv_edv_err_ml')} | "
                         f"{gc('abs_lv_esv_err_ml')} | "
                         f"{gc('abs_myo_mass_ed_err_g')} | "
-                        f"{gc('missing_seg_frac')} | {qc.get('review', 'NA')} | "
+                        f"{gc('missing_seg_frac')} | {gc('hidden_missing_seg_frac')} | "
+                        f"{gc('extra_seg_count')} | {gc('hidden_extra_seg_count')} | "
+                        f"{qc.get('review', 'NA')} | "
                         f"{qc.get('has_internal_gap', 'NA')} |"
                     )
                 lines.append("")
