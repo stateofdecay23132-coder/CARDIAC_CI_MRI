@@ -978,6 +978,8 @@ def synthesize_volume_4d(
     'repair' enforces local orientation before resampling. 'audit' reports
     the same diagnostics without changing maps, for historical comparisons.
     Existing fit diagnostics still describe the raw midpoint, not these maps.
+    Exact matches to acquired z coordinates return the original samples in
+    the output dtype and representation, without fitting or resampling them.
     """
     if cell_policy not in ("repair", "audit"):
         raise ValueError("cell_policy must be repair or audit")
@@ -1003,6 +1005,10 @@ def synthesize_volume_4d(
     z_q = np.asarray(z_query_mm, dtype=np.float64).reshape(-1)
     if z_o.size != D:
         raise ValueError("z_obs_mm length must match axis 2 of vol_obs")
+    if D == 0 or not np.isfinite(z_o).all() or np.any(np.diff(z_o) <= 0):
+        raise ValueError("z_obs_mm must be finite, nonempty and strictly increasing")
+    if not np.isfinite(z_q).all():
+        raise ValueError("z_query_mm must be finite")
     if D < 2 and method.startswith("gauge_"):
         raise ValueError("At least two observed slices are required for gauge methods")
 
@@ -1033,14 +1039,44 @@ def synthesize_volume_4d(
         if method in ("linear_z_mag", "cubic_bspline_z_mag")
         else vol
     )
+    # A fractional shift followed by its negative is not the identity for
+    # bilinear interpolation. Never put acquired samples through this path.
+    # Exact equality keeps arbitrarily close, distinct queries interpolated.
+    indices = np.minimum(np.searchsorted(z_o, z_q), D - 1)
+    acquired = z_o[indices] == z_q
+    z_q = z_q[~acquired]
+    out_dtype = np.complex64 if np.iscomplexobj(align_source) else np.float32
     shifts_obs = None
     if align_stack:
         shifts_obs = estimate_slice_stack_alignment(
             align_source, z_o, spacing_xy
         )
-        work_vol = apply_slice_shifts_mm(align_source, shifts_obs, spacing_xy)
-    else:
-        work_vol = align_source
+    if z_q.size == 0:
+        return {
+            "synthesized": align_source[:, :, indices, :].astype(out_dtype, copy=False),
+            "pair_diagnostics": [],
+            "summary": _summary_from_diagnostics([]),
+            "query_geometry": {},
+            "query_diagnostics": [],
+            "align_shifts_mm": shifts_obs,
+        }
+    work_vol = (
+        apply_slice_shifts_mm(align_source, shifts_obs, spacing_xy)
+        if align_stack else align_source
+    )
+
+    def native_grid(predicted):
+        if align_stack:
+            shifts_q = np.stack(
+                [np.interp(z_q, z_o, shifts_obs[:, c]) for c in range(2)], axis=1
+            )
+            predicted = apply_slice_shifts_mm(predicted, -shifts_q, spacing_xy)
+        if not acquired.any():
+            return predicted
+        result = np.empty((H, W, acquired.size, T), dtype=out_dtype)
+        result[:, :, ~acquired, :] = predicted
+        result[:, :, acquired, :] = align_source[:, :, indices[acquired], :]
+        return result
 
     if method in (
         "linear_z",
@@ -1070,24 +1106,14 @@ def synthesize_volume_4d(
             synth = _synthesize_gauge_cubic_z(
                 work_vol, z_o, z_q, spacing_xy, device=device
             )
-        out_dict = {
-            "synthesized": synth,
+        return {
+            "synthesized": native_grid(synth),
             "pair_diagnostics": [],
             "summary": _summary_from_diagnostics([]),
             "align_shifts_mm": shifts_obs,
         }
-        if align_stack:
-            shifts_q = np.stack(
-                [np.interp(z_q, z_o, shifts_obs[:, c]) for c in range(2)], axis=1
-            )
-            out_dict["synthesized"] = apply_slice_shifts_mm(
-                synth, -shifts_q, spacing_xy
-            )
-        return out_dict
 
     dev = torch.device(device)
-    is_complex = np.iscomplexobj(work_vol)
-    out_dtype = np.complex64 if is_complex else np.float32
     torch_vol = _to_float32_complex64(torch.as_tensor(work_vol), dev)
 
     pair_cache: dict[tuple[int, int], dict] = {}
@@ -1133,16 +1159,10 @@ def synthesize_volume_4d(
             query_diags.append(query)
         outputs.append(x_q.detach().cpu().numpy().astype(out_dtype))
 
-    synth = np.stack([o for o in outputs], axis=2) if outputs else np.zeros(
-        (H, W, 0, T), dtype=out_dtype
-    )
-    if align_stack:
-        shifts_q = np.stack(
-            [np.interp(z_q, z_o, shifts_obs[:, c]) for c in range(2)], axis=1
-        )
-        synth = apply_slice_shifts_mm(synth, -shifts_q, spacing_xy)
+    synth = np.stack(outputs, axis=2)
+    del outputs
     return {
-        "synthesized": synth,
+        "synthesized": native_grid(synth),
         "pair_diagnostics": pair_diags,
         "summary": _summary_from_diagnostics(pair_diags),
         "query_geometry": summarize_cells(query_diags),
