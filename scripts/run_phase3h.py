@@ -243,8 +243,7 @@ def evaluate(sl, acc, dev, d, g, pred=None, pm=None, plot=None, vamp=False, clin
                 methods[name]["myo_sense_hfen"] = myo_hfen(np.abs(x), sense, myo)
     if saved_pm is not None:
         methods["prompt"] = {k: saved_pm[k] for k in (
-            "psnr_roi", "psnr_full", "ssim_roi", "xt_ssim", "hfen_roi",
-            "anat_heart_psnr_db", "anat_myo_psnr_db", "anat_lv_psnr_db")}
+            "psnr_roi", "psnr_full", "ssim_roi", "xt_ssim", "hfen_roi")}
         diagnostic["fista_psnr_diff"] = methods["fista"]["psnr_roi"] - saved_g["fixed_0.50"]["psnr_roi"]
         diagnostic["val_diff"] = val["fista"] - saved_g["adaptive_step"]["val_k_res"]["0.5"]
         if pm is not None:
@@ -259,8 +258,10 @@ def evaluate(sl, acc, dev, d, g, pred=None, pm=None, plot=None, vamp=False, clin
         spacing = tuple(sl.meta["spacing_yx_mm"])
         diagnostic["clinical_reference"] = ref
         if saved_pm is not None:
-            methods["prompt"].update({k: saved_pm[k] for k in report.CLINICAL})
             old = d["gt_ref"]
+            methods["prompt"], agreement = report.archived_prompt(saved_pm, old, ref)
+            diagnostic["reference_agreement"] = agreement
+            diagnostic["ref_edes_area_mismatch"] = int(not agreement["edes_areas_match"])
             diagnostic["ref_frame_diff"] = max(abs(ref[k]-old[k]) for k in ("ed_frame", "es_frame"))
             diagnostic["ref_fac_diff"] = ref["lv_fac_pct"] - old["lv_fac_pct"]
         for name in (*xs, "prompt_replay", "prompt"):
@@ -405,8 +406,9 @@ def run(args):
     dev = torch.device(args.device)
     out = args.out_dir.resolve()
     results = ROOT/"results"
-    if out == results or any(out.is_relative_to(p) for p in results.glob("phase[23]*")
-                             if not p.name.startswith("phase3h")):
+    protected = [p for p in results.glob("phase[23]*")
+                 if not p.name.startswith("phase3h") or p.name == "phase3h_harmonic_sense"]
+    if out == results or any(out.is_relative_to(p.resolve()) for p in protected):
         raise ValueError("Choose a new directory outside the locked results")
     out.mkdir(parents=True, exist_ok=True)
     d, g = locked(P3D), locked(P3G)

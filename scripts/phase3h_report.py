@@ -38,6 +38,51 @@ COMPARISONS = (
 )
 
 
+def reference_agreement(old, current):
+    """Compare the saved references. Equal areas do not certify identical masks."""
+    frames = [current[k] for k in ("ed_frame", "es_frame")]
+    same_frames = frames == [old[k] for k in ("ed_frame", "es_frame")]
+
+    def curves(ref):
+        return np.asarray([ref[k + "_curve_cm2"] for k in ("lv", "myo", "rv")], dtype=float)
+
+    a, b = curves(old), curves(current)
+    if (a.ndim != 2 or a.shape != b.shape or not np.isfinite(a).all() or not np.isfinite(b).all()
+            or any(f < 0 or f >= b.shape[1] for f in frames)):
+        raise ValueError("Invalid clinical reference curves or frame indices")
+    same_areas = np.isclose(a, b, rtol=0, atol=1.e-8)
+    digest = old.get("mask_grid_sha256")
+    return dict(frames_match=same_frames,
+                edes_areas_match=same_frames and bool(same_areas[:, frames].all()),
+                curves_match=bool(same_areas.all()),
+                masks_verified=bool(same_frames and same_areas.all() and digest
+                                    and digest == current.get("mask_grid_sha256")))
+
+
+def archived_prompt(saved, old, current):
+    """Score only quantities recoverable under the current reference.
+
+    A stored automatic FAC is independent of reference frame choice. Oracle
+    FAC requires the same two frames. Geometry and anatomical PSNR require
+    the same spatial labels. Replay is reported separately.
+    """
+    agreement = reference_agreement(old, current)
+    values = {k: saved.get(k) for k in (*IMAGE_METRICS, *CLINICAL) if k in saved}
+    if not agreement["masks_verified"]:
+        for k in values:
+            if k.startswith("anat_") or k in CLINICAL:
+                values[k] = None
+    for mode in ("auto", "oracle"):
+        key = f"abs_lv_fac_err_{mode}_pp"
+        fac = saved.get(f"lv_fac_{mode}_pct")
+        target = current.get("lv_fac_pct")
+        if mode == "oracle" and not agreement["frames_match"]:
+            values[key] = None
+        elif fac is not None and target is not None and np.isfinite([fac, target]).all():
+            values[key] = abs(float(fac) - float(target))
+    return values, agreement
+
+
 def paired(records, first, second, metric):
     """Raw delta with paired bootstrap. A negative error delta is an improvement."""
     pairs = []
@@ -78,7 +123,7 @@ def summarize(records, dev, check):
             rows = {"n": len(subset)}
             out[regime][name] = rows
             for first, second in COMPARISONS:
-                if not {first, second}.issubset(subset[0]["methods"]):
+                if not any({first, second}.issubset(r["methods"]) for r in subset):
                     continue
                 keys = IMAGE_METRICS + (SIGNAL_METRICS if first == "harmonic" and second in {"fista", "vamp"} else ())
                 if all("_expected" not in m and "_dc" not in m for m in (first, second)):
@@ -102,7 +147,9 @@ def write_table(out: Path, records):
 
 def parity_alerts(records):
     """Flag discrepancies without removing scans."""
-    limits = dict(ref_frame_diff=0, ref_fac_diff=.1, pm_dice_diff=.005, fista_psnr_diff=.05, val_diff=.0005, pm_psnr_diff=.05, fista_myo_diff=.05)
+    limits = dict(ref_frame_diff=0, ref_fac_diff=.1, ref_edes_area_mismatch=0,
+                  pm_dice_diff=.005, fista_psnr_diff=.05, val_diff=.0005,
+                  pm_psnr_diff=.05, fista_myo_diff=.05)
     return [f"{r['file']} {r['regime']} {k}={v}" for r in records
             for k, v in r["diagnostic"].items() if k in limits and (v is None or not np.isfinite(v) or abs(v) > limits[k])]
 
@@ -113,6 +160,8 @@ def markdown(groups, alerts, complete):
              "Единица сравнения — скан. Интервалы 95% рассчитаны по 10 000 парных бутстрэп-выборок при n ≥ 5.",
              "Разные сканы могут принадлежать одному человеку. R8× — основная проверка. Остальные сравнения исследовательские.",
              "С PromptMR+ сравниваются RSS и согласие сегментаций nnU-Net. Комплексная проекция и valK сравнивают два решения SENSE.",
+             "Для архивного PromptMR+ ошибка FAC рассчитана по текущему эталону. Oracle требует совпадения кадров.",
+             "Архивные Dice, HD95 и анатомический PSNR требуют совпадения хешей масок и сетки. Для прямой проверки служит prompt_replay.",
              "Методы с суффиксом expected предсказывают средний зашумлённый RSS по модели пропущенных отсчётов.",
              "Суффикс dc обозначает прямой RSS после подстановки измеренных линий. Без суффикса показан модуль решения.",
              "Используйте phase3h_cases.csv для проверки покрытия миокарда ROI и пропущенных метрик.",

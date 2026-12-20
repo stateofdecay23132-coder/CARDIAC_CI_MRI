@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import gc
+import hashlib
 import json
 import math
 import multiprocessing as mp
@@ -151,8 +152,13 @@ def _compute_dc_residual(
         s_t = torch.as_tensor(smaps, dtype=torch.complex64, device=device)
         op = MultiCoilKTOperator(s_t, m_t)
         pred_k = op.forward(x_t)
+        if pred_k.shape != y_t.shape:
+            raise ValueError("Data-consistency target must match [C,H,W,T]")
+        y_t = torch.where(m_t[None], y_t, 0)
         num = torch.linalg.norm((pred_k - y_t).reshape(-1)).item()
-        den = max(torch.linalg.norm(y_t.reshape(-1)).item(), 1e-12)
+        den = torch.linalg.norm(y_t.reshape(-1)).item()
+        if not math.isfinite(den) or den == 0:
+            raise ValueError("A relative residual needs a finite, nonzero measured target")
         return float(num / den)
 
 
@@ -202,7 +208,12 @@ def _extract_gt_reference(gt_pred: np.ndarray, gt_probs: np.ndarray, spacing_yx_
     rv_esa = float(rv_a[es])
     rv_fac = float(100.0 * (rv_eda - rv_esa) / max(rv_eda, 1e-6)) if rv_eda >= 2.0 else float("nan")
     myo_mean = float(np.mean(myo_a))
+    # Bind future cross-run comparisons to the actual labels AND physical grid.
+    ref_hash = hashlib.sha256(np.asarray(gt_pred.shape, dtype="<i8").tobytes())
+    ref_hash.update(np.asarray((dy, dx), dtype="<f8").tobytes())
+    ref_hash.update(np.ascontiguousarray(gt_pred, dtype=np.uint8).tobytes())
     return {
+        "mask_grid_sha256": ref_hash.hexdigest(),
         "ed_frame": ed,
         "es_frame": es,
         "lv_eda_cm2": lv_eda,
