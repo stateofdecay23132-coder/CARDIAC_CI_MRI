@@ -533,7 +533,7 @@ def _llr_svt_or_sure_torch(
     else:
         eta = _sure_svt_values(patches, s, V, float(noise_var), support)
 
-    ratios = torch.where(s > 1e-12, eta / s.clamp(min=1e-12), torch.zeros_like(s))
+    ratios = eta / torch.where(s > 0, s, 1)
     P_mat = torch.matmul(V * ratios.unsqueeze(-2), V.conj().transpose(-2, -1))
     patches_hat = torch.matmul(patches, P_mat).to(x.dtype)
 

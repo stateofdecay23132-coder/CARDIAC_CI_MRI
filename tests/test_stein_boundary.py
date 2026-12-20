@@ -99,3 +99,13 @@ def test_reject_invalid_variance(v):
         complex_gd_shrink_and_div_torch(x, v)
     with pytest.raises(ValueError):
         complex_gd_shrink_and_div(x.numpy(), v)
+
+
+@pytest.mark.parametrize("scale", [1e-13, 1e-5, 1., 1e9])
+def test_fast_pilot_shrinkage_is_scale_equivariant(scale):
+    x = torch.diag(torch.tensor([4., .6], dtype=torch.complex64))
+    out, _, rank = complex_gd_shrink_and_div_torch(
+        x * scale, noise_var=scale**2, use_fp64=False, compute_div=False, edge_eps=.001)
+    expected = torch.diag(torch.tensor([math.sqrt(8.), 0.], dtype=x.dtype))
+    torch.testing.assert_close(out / scale, expected, rtol=1e-6, atol=1e-7)
+    assert rank.item() == 1

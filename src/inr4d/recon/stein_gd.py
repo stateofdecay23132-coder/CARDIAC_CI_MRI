@@ -85,7 +85,8 @@ def complex_gd_shrink_and_div(
     ii, jj = i[both], j[both]
     div += 4 * np.sum((lam[ii] + lam[jj] - 2 * (1 + beta) * tau**2) / (u[ii] + u[jj]))
     ii, jj = i[mixed], j[mixed]
-    div += 4 * np.sum((u[ii] + u[jj]) / np.abs(lam[ii] - lam[jj]))
+    gap = np.abs(s[ii] - s[jj]) * (s[ii] + s[jj])
+    div += 4 * np.sum((u[ii] + u[jj]) / gap)
     return (A_hat.T if transposed else A_hat), float(div), int(keep.sum())
 
 
@@ -104,7 +105,7 @@ def _half_trace(A, V, s, f, deta, tau, keep, beta, transposed, row_support):
     both = keep[:, :, None] & keep[:, None, :]
     mixed = keep[:, :, None] ^ keep[:, None, :]
     total = u[:, :, None] + u[:, None, :]
-    gap = (lam[:, :, None] - lam[:, None, :]).abs()
+    gap = (s[:, :, None] - s[:, None, :]).abs() * (s[:, :, None] + s[:, None, :])
     numerator = lam[:, :, None] + lam[:, None, :] - 2 * (1 + beta) * tau[:, :, None].square()
     # Rationalised formula remains valid at repeated active singular values.
     pair = torch.where(both, numerator / torch.where(both, total, 1), 0)
@@ -163,7 +164,6 @@ def complex_gd_shrink_and_div_torch(
 
     c_dt = torch.complex128 if use_fp64 else torch.complex64
     r_dt = torch.float64 if use_fp64 else torch.float32
-    eps_s = 1e-30 if use_fp64 else 1e-12
 
     batch_shape = A.shape[:-2]
     A_flat = A.reshape(-1, m, n).to(c_dt)
@@ -203,11 +203,13 @@ def complex_gd_shrink_and_div_torch(
     edge = 1.0 + math.sqrt(beta)
     if not compute_div and not use_fp64:
         # Preserve the arithmetic order of the frozen FP32 FISTA pilot.
-        y = s / tau.clamp(min=eps_s)
+        # Guard only exact zeros. An absolute floor changes the shrinker
+        # under Y -> cY, v -> c^2 v even at perfectly representable scales.
+        y = s / torch.where(tau > 0, tau, 1)
         keep = y > edge * (1.0 + edge_eps)
-        rad = ((y * y - 1.0 - beta) ** 2 - 4.0 * beta).clamp(min=eps_s)
-        eta = torch.where(keep, tau * torch.sqrt(rad) / y.clamp(min=eps_s), 0)
-        ratios = torch.where(s > eps_s, eta / s.clamp(min=eps_s), 0)
+        rad = ((y * y - 1.0 - beta) ** 2 - 4.0 * beta).clamp_min(0)
+        eta = torch.where(keep, tau * torch.sqrt(rad) / torch.where(keep, y, 1), 0)
+        ratios = eta / torch.where(s > 0, s, 1)
         # Beyond FP32's y**4 range the relative attenuation rounds to zero.
         ratios = torch.where(torch.isinf(rad) & keep, 1, ratios)
     else:
@@ -218,7 +220,7 @@ def complex_gd_shrink_and_div_torch(
         ratios = torch.sqrt(torch.where(keep, rad, 0))
 
     P = torch.matmul(V * ratios.unsqueeze(-2), V.conj().transpose(-2, -1))
-    A_hat = torch.where(zero_noise[:, None, None], A_flat, A_flat @ P)
+    A_hat = A_flat @ P
     rank = torch.where(zero_noise, n, keep.sum(dim=-1))
 
     if compute_div:
@@ -235,6 +237,7 @@ def complex_gd_shrink_and_div_torch(
     Y_hat = A_hat.reshape(*batch_shape, m, n).to(orig_dtype)
     if transposed:
         Y_hat = Y_hat.transpose(-2, -1)
+    Y_hat = torch.where(zero_noise.reshape(*batch_shape, 1, 1), Y, Y_hat)
     return Y_hat, alpha.reshape(batch_shape), rank.reshape(batch_shape)
 
 
