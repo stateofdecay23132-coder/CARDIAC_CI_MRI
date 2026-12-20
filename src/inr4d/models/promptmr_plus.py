@@ -194,10 +194,14 @@ def reconstruct_2dt_promptmr_plus(
         model = copy.copy(model)
         model._modules = model._modules.copy()
         model.sens_net = _FixedSensitivity(external_smaps, dev).eval()
-        k_in = np.where(m_in[None], k_in, 0)
     elif not min(widths):
         raise ValueError(f"No common central ACS in window at frame {widths.index(0)}")
 
+    # The learned sensitivity network also receives masked_kspace. Enforce
+    # support here so both sensitivity paths see exactly the acquired data.
+    k_in = np.where(m_in[None], k_in, 0)
+    if not np.isfinite(k_in).all():
+        raise ValueError("Nonfinite acquired k-space")
     k_tr = np.transpose(k_in, (0, 2, 1, 3))       # [C, Kx, Ky, T]
     m_tr = np.transpose(m_in, (1, 0, 2))          # [Kx, Ky, T]
     rss_out = np.zeros((Ky, Kx, T), dtype=np.float32)

@@ -90,17 +90,15 @@ class _MockPromptMR(nn.Module):
         assert masked_kspace.shape == (1, 5 * C, 4, 6, 2)
         for a_i, ti in enumerate(adj):
             blk = masked_kspace[0, a_i * C : (a_i + 1) * C]
-            assert torch.allclose(blk[..., 0], torch.full_like(blk[..., 0], float(ti + 1)))
+            acquired = torch.as_tensor(self.mask_ref[:, :, ti].T, device=mask.device)
+            assert torch.equal(blk[..., 0], (acquired * (ti + 1)).expand(C, -1, -1).float())
             # Spatial axes [H=Kx, W=Ky]: imag = ky * 100 + kx
             h_idx = torch.arange(4).view(4, 1).expand(4, 6)
             w_idx = torch.arange(6).view(1, 6).expand(4, 6)
             expected_imag = (w_idx * 100 + h_idx).float()
-            assert torch.allclose(blk[0, :, :, 1], expected_imag)
-            m_blk = mask[0, a_i * C + 0, :, :, 0]
-            expected_mask = torch.as_tensor(
-                self.mask_ref[:, :, ti].T, dtype=torch.bool, device=mask.device
-            )
-            assert torch.equal(m_blk, expected_mask)
+            assert torch.equal(blk[..., 1], (expected_imag * acquired).expand(C, -1, -1))
+            m_blk = mask[0, a_i * C : (a_i + 1) * C, :, :, 0]
+            assert torch.equal(m_blk, acquired.expand(C, -1, -1))
 
         self.calls.append({
             "shape": tuple(masked_kspace.shape),
@@ -141,7 +139,13 @@ def test_reconstruct_2dt_promptmr_plus_axis_and_periodic_wrap():
     for t in range(T):
         for ky in range(Ky):
             for kx in range(Kx):
-                assert rss[ky, kx, t] == np.float32(ky * 100 + kx)
+                assert rss[ky, kx, t] == np.float32(ky * 100 + kx if mask[ky, kx, t] else 0)
+    poisoned = np.where(mask[None], k_under, np.nan)
+    replay = reconstruct_2dt_promptmr_plus(_MockPromptMR(C, T, mask), poisoned, mask, device="cpu")
+    np.testing.assert_array_equal(replay["rss_reconstructed"], rss)
+    poisoned[0, 2, 0, 0] = np.nan
+    with pytest.raises(ValueError, match="Nonfinite acquired"):
+        reconstruct_2dt_promptmr_plus(None, poisoned, mask, device="cpu")
     assert res["acs_ky"] >= 4
     assert res["seconds"] >= 0.0
 
@@ -161,10 +165,10 @@ class _RecordingPromptMR(nn.Module):
         mask_type=("cartesian",),
         compute_sens_per_coil: bool = False,
     ) -> dict:
-        # Decode all 5 adjacent frames from coil-0 first voxel real part (t + 1)
+        # Decode at a fully acquired central line, including at both endpoints.
         adj = []
         for a_i in range(5):
-            val = masked_kspace[0, a_i * self.C, 0, 0, 0]
+            val = masked_kspace[0, a_i * self.C, 0, 3, 0]
             adj.append(int(round(float(val.item()))) - 1)
         self.adj_seen.append(adj)
         out_img = masked_kspace[0, 2 * self.C, :, :, 1].unsqueeze(0).to(torch.float32)
