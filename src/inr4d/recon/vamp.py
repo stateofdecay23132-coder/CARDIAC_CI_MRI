@@ -62,6 +62,46 @@ def _cg_lmmse_solve(
     return x
 
 
+@torch.inference_mode(False)
+@torch.no_grad()
+def _cg_lmmse_with_trace(
+    op: MultiCoilKTOperator,
+    rhs: torch.Tensor,
+    gamma_w: float,
+    gamma_2: float,
+    x0: torch.Tensor,
+    cg_iters: int,
+    n_probes: int,
+    generator: torch.Generator,
+) -> tuple[torch.Tensor, float]:
+    """CG iterate and Hutchinson estimate of its conditional real trace / (2*N).
+
+    With x0, precisions and measured data fixed, d(rhs)/d(r2) = gamma_2 I.
+    CG step lengths depend on the current residual. Differentiate the executed
+    iterations at that rhs, including their step lengths. At a stopping boundary
+    this is the derivative on the selected branch. Use fresh probes at each call.
+    """
+    if n_probes < 1:
+        raise ValueError("At least one trace probe is required")
+    # Inference mode suppresses forward AD even under no_grad. A tensor made
+    # by an outer inference-mode caller also needs a normal primal here.
+    if torch.is_inference(rhs):
+        rhs = rhs.clone()
+
+    def solve(b):
+        return _cg_lmmse_solve(op, b, gamma_w, gamma_2, x0=x0, cg_iters=cg_iters)
+
+    estimate = 0.
+    for _ in range(n_probes):
+        signs = torch.randint(0, 2, (*rhs.shape, 2), generator=generator, device="cpu")
+        probe = torch.view_as_complex(signs.to(dtype=rhs.real.dtype).mul_(2).sub_(1))
+        probe = (probe / math.sqrt(2.)).to(rhs.device)
+        x, tangent = torch.func.jvp(solve, (rhs,), (gamma_2 * probe,))
+        estimate += torch.vdot(probe.reshape(-1), tangent.reshape(-1)).real.item()
+        del tangent
+    return x, estimate / (n_probes * rhs.numel())
+
+
 @torch.no_grad()
 def zf_multicoil_recon(
     k_under: np.ndarray,
@@ -155,16 +195,16 @@ def llr_gd_vamp_recon(
     seed: int = 0,
     warm_start: torch.Tensor | None = None,
 ) -> dict:
-    """Parameter-Free Complex Multi-Coil LLR-GD-VAMP with Exact Stein & Multi-Coil Hutchinson Trace.
+    """Damped complex VAMP using raw real-equivalent divergences.
 
-    Couples:
-      1. Cycle-spun g-factor-normalised Locally Low-Rank Complex Gavish-Donoho optimal Frobenius
-         shrinkage with its EXACT closed-form complex Stein divergence alpha_1 (verified to <1e-9).
-      2. Multi-coil SENSE LMMSE step (gamma_w A^H A + gamma_2 I) x_2 = gamma_w A^H y + gamma_2 r_2
-         with exact unbiased multi-coil trace alpha_2 = (gamma_2 / N) Tr((gamma_w A^H A + gamma_2 I)^{-1})
-         computed via batched Rademacher Hutchinson probes (zero single-coil projection assumption,
-         zero heuristic v_eff scaling!).
+    The GD trace includes the finite image boundary. The CG trace estimates
+    the conditional derivative of the actual stopped solver, with its warm
+    start fixed. Clamping and damping stabilise the messages only.
     """
+    if max_iter < 1 or cg_iters < 1 or n_hutch_probes < 1:
+        raise ValueError("VAMP requires positive iteration and probe counts")
+    if not 0.01 <= alpha_max < 1 or not math.isfinite(noise_var) or noise_var < 0:
+        raise ValueError("Invalid VAMP alpha bound or noise variance")
     t0 = time.time()
     dev = torch.device(device)
     rng = np.random.default_rng(seed)
@@ -175,8 +215,6 @@ def llr_gd_vamp_recon(
     s_t = torch.as_tensor(smaps, dtype=torch.complex64, device=dev)
     op = MultiCoilKTOperator(s_t, m_t)
 
-    H, W, T = m_t.shape
-    N_vox = float(H * W * T)
     sigma2 = max(float(noise_var), 1e-10)
     gamma_w = 1.0 / sigma2
 
@@ -206,14 +244,9 @@ def llr_gd_vamp_recon(
     gamma2_prev = gamma1
     r2_prev = x_init.clone()
 
-    # Fixed Rademacher complex probes [P, H, W, T] with E[|b|^2] = 1 for low-variance multi-coil trace
-    P_h = max(int(n_hutch_probes), 1)
-    br = torch.randint(0, 2, (P_h, H, W, T), generator=gen).float() * 2.0 - 1.0
-    bi = torch.randint(0, 2, (P_h, H, W, T), generator=gen).float() * 2.0 - 1.0
-    probes = (torch.complex(br, bi) / math.sqrt(2.0)).to(dev)
-
     rho = min(float(damping), 0.65) if r_eff < 6.0 else min(float(damping), 0.50)
-    hist = {"iter": [], "v1": [], "alpha1": [], "alpha2": [], "mean_rank": [], "rel_diff": []}
+    hist = {"iter": [], "v1": [], "alpha1": [], "alpha2": [], "alpha1_used": [],
+            "alpha2_used": [], "mean_rank": [], "rel_diff": []}
 
     for it in range(1, max_iter + 1):
         # 1. Denoising step: cycle-spun g-factor-normalised LLR Complex GD + exact Stein divergence
@@ -236,25 +269,17 @@ def llr_gd_vamp_recon(
             r2 = rho * r2_raw + (1.0 - rho) * r2_prev
         gamma2_prev, r2_prev = gamma2, r2
 
-        # 2. Linear multi-coil SENSE LMMSE step + exact Hutchinson trace (sequential B=1 probes -> 3x lower peak VRAM)
-        rhs_x = gamma_w * Ahy + gamma2 * r2
-        x2 = _cg_lmmse_solve(op, rhs_x, gamma_w=gamma_w, gamma_2=gamma2, x0=x1, cg_iters=cg_iters)
-        del rhs_x
-
-        # Unbiased multi-coil trace: alpha_2 = (gamma_2 / (P*N)) * sum_j Re(<b_j, q_j>)
-        tr_sum = 0.0
-        for p_i in range(P_h):
-            pb = probes[p_i]
-            qp = _cg_lmmse_solve(op, pb, gamma_w=gamma_w, gamma_2=gamma2, x0=None, cg_iters=cg_iters)
-            tr_sum += float((pb.real * qp.real + pb.imag * qp.imag).sum().item())
-            del qp
-        tr_est = float(gamma2 * tr_sum) / (P_h * N_vox)
+        # 2. Multi-coil SENSE data step. The prior iterate is held fixed.
+        x2, tr_est = _cg_lmmse_with_trace(
+            op, gamma_w * Ahy + gamma2 * r2, gamma_w, gamma2, x1,
+            cg_iters, n_hutch_probes, gen,
+        )
         alpha2_c = min(max(tr_est, 0.01), 0.96)
 
         # Divergence safeguard
         x2_norm = float(torch.linalg.norm(x2).item())
         init_norm = max(float(torch.linalg.norm(x_init).item()), 1e-8)
-        if math.isfinite(x2_norm) and x2_norm < 2.0 * init_norm:
+        if math.isfinite(tr_est) and math.isfinite(x2_norm) and x2_norm < 2.0 * init_norm:
             x2_best = x2.clone()
         else:
             rho = max(rho * 0.5, 0.15)
@@ -277,6 +302,8 @@ def llr_gd_vamp_recon(
         hist["v1"].append(v1)
         hist["alpha1"].append(alpha1)
         hist["alpha2"].append(tr_est)
+        hist["alpha1_used"].append(alpha1_c)
+        hist["alpha2_used"].append(alpha2_c)
         hist["mean_rank"].append(mean_rank)
         hist["rel_diff"].append(rel_diff)
         if it >= 6 and rel_diff < 2e-3:
