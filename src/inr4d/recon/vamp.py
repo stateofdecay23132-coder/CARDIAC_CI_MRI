@@ -220,7 +220,7 @@ def llr_gd_vamp_recon(
         sh = (int(rng.integers(0, patch_size)), int(rng.integers(0, patch_size)))
         v1 = 1.0 / max(gamma1, 1e-12)
         x1, alpha1, mean_rank = llr_gd_denoise_and_div_torch(
-            r1, noise_var=v1, patch_size=patch_size, shift=sh, g_map=g_map, edge_eps=1e-3, max_deriv=50.0
+            r1, noise_var=v1, patch_size=patch_size, shift=sh, g_map=g_map, edge_eps=0.0
         )
         alpha1_c = min(max(alpha1, 0.01), alpha_max)
 
