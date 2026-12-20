@@ -30,7 +30,7 @@ from inr4d.recon.multicoil import (
     ifft2c_torch,
     prewhiten_multicoil_kspace,
 )
-from inr4d.recon.stein_gd import llr_gd_denoise_and_div_torch
+from inr4d.recon.stein_gd import _reflect_grid, llr_gd_denoise_and_div_torch
 
 
 def _cg_lmmse_solve(
@@ -435,6 +435,54 @@ def cs_kt_fft_fista_recon(
     }
 
 
+def _sure_svt_values(patches, s, V, variance, support):
+    """Minimise the fixed-threshold complex SVT risk estimates per patch.
+
+    In g-normalised coordinates SURE = ||D(x)-x||^2 + v div_R D - v N
+    for iid CN(0,v). Omit the constant in the search. This does not imply
+    iid errors at every FISTA iterate or unbiased risk after selection.
+    """
+    batch, m, n = patches.shape
+    if support is None:
+        weight = torch.ones_like(s)
+        valid_power = s.square()
+        count = m
+    else:
+        # Y V = U diag(s). Only retained rows contribute residual energy.
+        # The trace additionally includes derivatives of within-patch copies.
+        valid, owned = support
+        power = (patches @ V).abs().square()
+        valid_power = (valid[..., None] * power).sum(1)
+        power_sum = power.sum(1)
+        weight = (owned[..., None] * power).sum(1) / torch.where(power_sum > 0, power_sum, 1)
+        count = valid.sum(1)
+
+    grid = torch.linspace(.15, 2.2, 24, dtype=s.dtype, device=s.device) * math.sqrt(m * variance)
+    best = s.new_full((batch,), float("inf"))
+    best_eta = s.clone()
+    safe_s = torch.where(s > 0, s, 1)
+    i, j = torch.triu_indices(n, n, offset=1, device=s.device)
+    si, sj = s[:, i], s[:, j]  # sorted descending
+    sum_s = torch.where(si > 0, si + sj, 1)
+    diff_s = torch.where(si > sj, si - sj, 1)
+    pair_weight = weight[:, i] + weight[:, j]
+    complement = count - weight.sum(-1)
+    for thr in grid:
+        eta = (s - thr).clamp_min(0)
+        f = eta / safe_s
+        # When both modes survive, J = 1 - thr/(si+sj), including
+        # the L'Hopital limit for equal values. Otherwise only i can survive.
+        pair = torch.where(sj > thr, 1 - thr / sum_s,
+                           (si / sum_s) * (eta[:, i] / diff_s))
+        div = 2 * complement * f.sum(-1) + (weight * ((s > thr) + f)).sum(-1)
+        div = div + 2 * (pair_weight * pair).sum(-1)
+        risk = (valid_power * (1 - f).square()).sum(-1) + variance * div
+        better = risk < best
+        best = torch.where(better, risk, best)
+        best_eta = torch.where(better[:, None], eta, best_eta)
+    return best_eta
+
+
 def _llr_svt_or_sure_torch(
     x: torch.Tensor,
     patch_size: int,
@@ -446,6 +494,13 @@ def _llr_svt_or_sure_torch(
     """Locally Low-Rank Singular Value Soft Thresholding (fixed lam OR SURE-optimal lam per patch)."""
     H, W, T = x.shape
     P = int(patch_size)
+    if min(P, H, W, T) < 1:
+        raise ValueError("Patch and image dimensions must be positive")
+    if lam is None:
+        if noise_var is None or not math.isfinite(noise_var) or noise_var < 0:
+            raise ValueError("SURE requires finite nonnegative noise variance")
+        if noise_var == 0:
+            return x.clone()
     sh_r, sh_c = int(shift[0]) % P, int(shift[1]) % P
     if g_map is not None:
         g = g_map.to(device=x.device, dtype=torch.float32).clamp(min=1e-4).unsqueeze(-1)
@@ -454,14 +509,7 @@ def _llr_svt_or_sure_torch(
         g = None
         x_w = x
     x_s = torch.roll(x_w, shifts=(sh_r, sh_c), dims=(0, 1)) if (sh_r or sh_c) else x_w
-    pad_h = (P - (H % P)) % P
-    pad_w = (P - (W % P)) % P
-    if pad_h or pad_w:
-        xr = torch.nn.functional.pad(x_s.real.permute(2, 0, 1).unsqueeze(0), (0, pad_w, 0, pad_h), mode="reflect")
-        xi = torch.nn.functional.pad(x_s.imag.permute(2, 0, 1).unsqueeze(0), (0, pad_w, 0, pad_h), mode="reflect")
-        x_p = torch.complex(xr.squeeze(0), xi.squeeze(0)).permute(1, 2, 0)
-    else:
-        x_p = x_s
+    x_p, support = _reflect_grid(x_s, P, need_support=lam is None)
 
     Hp, Wp, _ = x_p.shape
     nh, nw = Hp // P, Wp // P
@@ -483,33 +531,7 @@ def _llr_svt_or_sure_torch(
     if lam is not None:
         eta = (s - float(lam)).clamp(min=0.0)
     else:
-        # Complex SURE-SVT (Candes-Singlong-Trzasko 2013): grid-search optimal threshold per patch in float32
-        v = max(float(noise_var or 1.0), 1e-12)
-        tau_scale = math.sqrt(float(m) * v)
-        grid = torch.linspace(0.15, 2.2, 24, dtype=torch.float32, device=patches.device) * tau_scale
-        best_sure = torch.full((B,), float("inf"), dtype=torch.float32, device=patches.device)
-        best_eta = s.clone()
-        s_safe = s.clamp(min=1e-12)
-        s_pos = s > 1e-12
-        if n > 1:
-            iu = torch.triu_indices(n, n, offset=1, device=patches.device)
-            s_i, s_j = s[:, iu[0]], s[:, iu[1]]
-            denom = s_i * s_i - s_j * s_j
-            valid_pair = denom.abs() > 1e-6 * (s_i * s_i).clamp(min=1e-12)
-            inv_denom = torch.where(valid_pair, 1.0 / torch.where(valid_pair, denom, torch.ones_like(denom)), torch.zeros_like(denom))
-        for thr in grid:
-            et = (s - thr).clamp(min=0.0)
-            act = (s > thr).to(torch.float32)
-            ratios_g = torch.where(s_pos, et / s_safe, torch.zeros_like(s))
-            div = act.sum(dim=-1) + float(2 * m - 2 * n + 1) * ratios_g.sum(dim=-1)
-            if n > 1:
-                num = s_i * et[:, iu[0]] - s_j * et[:, iu[1]]
-                div = div + 4.0 * (num * inv_denom).sum(dim=-1)
-            sure = ((et - s) ** 2).sum(dim=-1) + v * div
-            better = sure < best_sure
-            best_sure = torch.where(better, sure, best_sure)
-            best_eta = torch.where(better.unsqueeze(-1), et, best_eta)
-        eta = best_eta
+        eta = _sure_svt_values(patches, s, V, float(noise_var), support)
 
     ratios = torch.where(s > 1e-12, eta / s.clamp(min=1e-12), torch.zeros_like(s))
     P_mat = torch.matmul(V * ratios.unsqueeze(-2), V.conj().transpose(-2, -1))
@@ -609,7 +631,7 @@ def sure_llr_fista_recon(
     z = x.clone()
     t_fista = 1.0
     step = 0.95
-    v = max(float(noise_var), 1e-10)
+    v = float(noise_var)
     for _ in range(max_iter):
         grad = op.normal(z) - Ahy
         sh = (int(rng.integers(0, patch_size)), int(rng.integers(0, patch_size)))

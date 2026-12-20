@@ -238,6 +238,32 @@ def complex_gd_shrink_and_div_torch(
     return Y_hat, alpha.reshape(batch_shape), rank.reshape(batch_shape)
 
 
+def _reflect_grid(x, p, need_support):
+    """Reflect on the right/bottom. Return retained rows and within-patch copies."""
+    h, w = x.shape[:2]
+    nh, nw = (h + p - 1) // p, (w + p - 1) // p
+    if (h, w) == (nh * p, nw * p):
+        return x, None
+
+    def reflected(length, padded):
+        index = torch.arange(padded, device=x.device)
+        last = length - 1
+        source = last - (index % max(2 * last, 1) - last).abs()
+        return source, index < length, (source // p) == (index // p)
+
+    def patch_rows(grid):
+        return grid.reshape(nh, p, nw, p).permute(0, 2, 1, 3).reshape(nh * nw, p * p)
+
+    iy, valid_y, own_y = reflected(h, nh * p)
+    ix, valid_x, own_x = reflected(w, nw * p)
+    padded = x.index_select(0, iy).index_select(1, ix)
+    if not need_support:
+        return padded, None
+    valid = patch_rows(valid_y[:, None] & valid_x[None, :])
+    owned = patch_rows(own_y[:, None] & own_x[None, :])
+    return padded, (valid, owned)
+
+
 def llr_gd_denoise_and_div_torch(
     x: torch.Tensor,
     noise_var: float | torch.Tensor,
@@ -286,30 +312,10 @@ def llr_gd_denoise_and_div_torch(
     else:
         x_s = x_w
 
-    pad_h = (P - (H % P)) % P
-    pad_w = (P - (W % P)) % P
-    Hp, Wp = H + pad_h, W + pad_w
+    x_p, support = _reflect_grid(x_s, P, compute_div)
+    Hp, Wp = x_p.shape[:2]
     nh, nw = Hp // P, Wp // P
-    row_support = None
-    if pad_h or pad_w:
-        def reflected(length, padded):
-            index = torch.arange(padded, device=x.device)
-            last = length - 1
-            source = last - (index % max(2 * last, 1) - last).abs()
-            return source, index < length, (source // P) == (index // P)
-
-        iy, valid_y, own_y = reflected(H, Hp)
-        ix, valid_x, own_x = reflected(W, Wp)
-        x_p = x_s.index_select(0, iy).index_select(1, ix)
-        if compute_div:
-            def patch_rows(grid):
-                return grid.reshape(nh, P, nw, P).permute(0, 2, 1, 3).reshape(nh * nw, P * P)
-
-            valid_count = patch_rows(valid_y[:, None] & valid_x[None, :]).sum(-1)
-            owned = patch_rows(own_y[:, None] & own_x[None, :])
-            row_support = valid_count, owned
-    else:
-        x_p = x_s
+    row_support = None if support is None else (support[0].sum(-1), support[1])
 
     # [nh, P, nw, P, T] -> [nh*nw, P*P, T]
     patches = x_p.reshape(nh, P, nw, P, T).permute(0, 2, 1, 3, 4).reshape(nh * nw, P * P, T)
