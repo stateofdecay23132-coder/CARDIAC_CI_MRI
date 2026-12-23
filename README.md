@@ -18,6 +18,8 @@ Each pair shows one scan. Orange circles mark 8× and green diamonds mark 12×. 
 2. [Estimate a first cine sequence](src/inr4d/recon/vamp.py). Each 12 × 12 patch forms a matrix with one column per cardiac phase. FISTA alternates a data consistency step of 0.50 with [Gavish–Donoho singular value shrinkage](src/inr4d/recon/stein_gd.py).
 3. [Refine the complex images](src/inr4d/recon/harmonic_sense.py). Use the first estimate to set spatial and temporal penalties, then solve a quadratic SENSE problem. The spatial penalty accounts for differences in coil-map phase between neighbours. The temporal penalty acts on harmonics of the cardiac cycle.
 
+![Animated 12x VISTA multi-coil OCMR reconstruction: Zero-Filled, LLR-GD-FISTA, Harmonic SENSE, 1x reference, 5x error maps, and x-t motion profile](docs/figures/ocmr_r12x_cine.gif)
+
 <details>
 <summary>See the same 1.5 T scan at 8× and 12×</summary>
 
@@ -73,6 +75,8 @@ To regenerate the plot, install Matplotlib and run `python docs/ocmr_comparison.
 
 Can we recover missing slices and cardiac phases together? In a separate experiment we held out both in 80 cases from M&Ms and M&Ms-2, with 20 cases each from Canon, GE, Philips and Siemens. We **simulated** multi-coil measurements at 8× on the observed slices and phases. A frozen nnU-Net segmented the reconstructed volumes for comparison with expert labels.
 
+![Continuous 4D cardiac volume synthesis via VarPro Image Metamorphosis (10 mm to 3.3 mm) with frozen nnU-Net 2D 3D meshes, orthogonal slices, and live LV/RV volumetry](docs/figures/heart_4d_metamorphosis.gif)
+
 | Interpolation of magnitude images | Full-image PSNR (dB) ↑ | Heart-region SSIM ↑ | Hidden 3D Dice ↑ | Absolute LV ejection fraction error (pp) ↓ |
 |:--|--:|--:|--:|--:|
 | Linear between slices | 17.74 | 0.3765 | 0.6929 | 8.81 |
@@ -104,11 +108,9 @@ The full studies require separate data access and additional dependencies. The r
 | Joint slice and phase holdout | [Benchmark](scripts/run_phase4a_4a3.py) | [80-case results](results/phase4a_3_mnms80/) |
 
 <details>
-<summary>Project origins and an animated ACDC example</summary>
+<summary>Project origins</summary>
 
-This project began as a Beihang University group project on continuous representations of cardiac MRI. The animation below comes from the earlier ACDC work and illustrates one cardiac cycle. The OCMR and M&Ms results above use separate experiments.
-
-![Animated ventricular surfaces and cutaway from the early ACDC experiment](results/patient051/final/heart4d/heart_3d.gif)
+This project began as a Beihang University group project on continuous representations of cardiac MRI. The current OCMR and M&Ms experiments above use separate, training-free multi-coil and physical 4D pipelines.
 
 [Earlier project overview](https://github.com/stateofdecay23132-coder/CARDIAC_CI_MRI/blob/24d5352819e280a2682ba8cc69e3e9e76143b4e5/README.md) · [References](docs/REFERENCES.md)
 
