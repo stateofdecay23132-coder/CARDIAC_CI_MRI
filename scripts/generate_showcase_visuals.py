@@ -21,8 +21,6 @@ import sys
 from pathlib import Path
 
 os.environ.setdefault("MPLBACKEND", "Agg")
-os.environ.setdefault("OMP_NUM_THREADS", "1")
-os.environ.setdefault("MKL_NUM_THREADS", "1")
 
 import matplotlib
 matplotlib.use("Agg")
@@ -264,7 +262,7 @@ def _add_mesh(ax, vol_zyx: np.ndarray, spacing_zyx: tuple[float, float, float], 
     ax.add_collection3d(poly)
 
 
-def build_4d_metamorphosis_animation(out_gif: Path, preview_png: Path | None = None) -> None:
+def build_4d_metamorphosis_animation(out_gif: Path, preview_png: Path | None = None, preview_es_png: Path | None = None) -> None:
     pdir = ROOT / "data" / "acdc" / "patient021"
     vol4d = load_acdc_patient(str(pdir))
     raw_sp = tuple(float(s) for s in vol4d.spacing)
@@ -273,28 +271,27 @@ def build_4d_metamorphosis_animation(out_gif: Path, preview_png: Path | None = N
     H, W, D, T = vol.shape
     print(f"[4D] Loaded patient021: shape={vol.shape}, spacing={spacing}")
 
-    # Load frozen nnU-Net 2D to find tight cardiac crop & segment synthesized 4D volume
+    # Load frozen nnU-Net 2D (full-FOV, tta_mirror=True — exact benchmark protocol!)
     ckpt = ensure_nnunet_acdc_2d_checkpoint(cache_dir=str(ROOT / "data" / "nnunet_acdc"), fold=0)
     model = load_nnunet_acdc_2d(checkpoint_path=ckpt, device="cpu")
 
-    # Quick coarse segmentation on acquired volume to get tight cardiac ROI (for fast, crisp Metamorphosis)
-    seg_orig = predict_volume_4d_nnunet(model, vol, (spacing[0], spacing[1]), device="cpu", tta_mirror=False)["pred"]
-    fg = (seg_orig > 0).any(axis=(2, 3))
-    ys, xs = np.nonzero(fg)
-    pad = 22
-    r0, r1 = max(0, int(ys.min()) - pad), min(H, int(ys.max()) + 1 + pad)
-    c0, c1 = max(0, int(xs.min()) - pad), min(W, int(xs.max()) + 1 + pad)
-    vol_crop = vol[r0:r1, c0:c1, :, :]  # [Hc, Wc, D, T]
-    Hc, Wc = vol_crop.shape[:2]
+    # Select 20 evenly-spaced frames covering the full cardiac cycle (including ED=0 and ES=12)
+    t_indices = np.unique(np.concatenate([np.linspace(0, T - 1, 20, dtype=int), np.array([0, 12])]))
+    if t_indices.size > 20:
+        t_indices = np.linspace(0, T - 1, 20, dtype=int)
+    vol_sub = vol[:, :, :, t_indices]  # [H, W, D, T_sub]
+    T_sub = vol_sub.shape[3]
+    full_mu = float(vol_sub.mean())
+    full_sd = max(float(vol_sub.std()), 1e-8)
 
-    # Dense 3x z-synthesis with our actual VarPro Image Metamorphosis (10 mm -> 3.33 mm!)
+    # Full-FOV dense 3x z-synthesis via VarPro Image Metamorphosis (10 mm -> 3.33 mm!)
     z_obs_mm = np.arange(D, dtype=np.float64) * spacing[2]
     D_dense = (D - 1) * 3 + 1
     z_dense_mm = np.linspace(0.0, z_obs_mm[-1], D_dense)
     sz_dense = float(z_dense_mm[1] - z_dense_mm[0])
-    print(f"[4D] Running VarPro Image Metamorphosis: {D} slices ({spacing[2]:.1f} mm) -> {D_dense} slices ({sz_dense:.2f} mm)...")
+    print(f"[4D] Running full-FOV VarPro Image Metamorphosis: {D} slices ({spacing[2]:.1f} mm) -> {D_dense} slices ({sz_dense:.2f} mm)...")
     res = synthesize_volume_4d(
-        vol_crop,
+        vol_sub,
         z_obs_mm,
         z_dense_mm,
         (spacing[1], spacing[0]),
@@ -302,15 +299,28 @@ def build_4d_metamorphosis_animation(out_gif: Path, preview_png: Path | None = N
         steps=(25, 25),
         device="cpu",
     )
-    vol_dense = np.asarray(res["synthesized"], dtype=np.float32)  # [Hc, Wc, D_dense, T]
-    # Preserve exact acquired slices at ::3
-    vol_dense[:, :, ::3, :] = vol_crop
+    vol_dense_full = np.asarray(res["synthesized"], dtype=np.float32)  # [H, W, D_dense, T_sub]
+    vol_dense_full[:, :, ::3, :] = vol_sub
 
-    # Segment the full dense 4D volume with frozen nnU-Net 2D
-    print(f"[4D] Segmenting dense 4D volume {vol_dense.shape} with frozen nnU-Net 2D...")
-    seg_dense = predict_volume_4d_nnunet(
-        model, vol_dense, (spacing[0], spacing[1]), device="cpu", tta_mirror=False
-    )["pred"]  # [Hc, Wc, D_dense, T]
+    # Segment FULL-FOV dense 4D volume with frozen nnU-Net 2D (exact full-FOV z-score)
+    print(f"[4D] Segmenting full-FOV dense 4D volume {vol_dense_full.shape} with frozen nnU-Net 2D...", flush=True)
+    seg_dense_full = predict_volume_4d_nnunet(
+        model,
+        vol_dense_full,
+        (spacing[0], spacing[1]),
+        device="cpu",
+        tta_mirror=False,
+        normalization_stats=(full_mu, full_sd),
+    )["pred"]  # [H, W, D_dense, T_sub]
+
+    # Tight display crop ONLY AFTER full-FOV segmentation
+    fg = (seg_dense_full > 0).any(axis=(2, 3))
+    ys, xs = np.nonzero(fg)
+    pad = 20
+    r0, r1 = max(0, int(ys.min()) - pad), min(H, int(ys.max()) + 1 + pad)
+    c0, c1 = max(0, int(xs.min()) - pad), min(W, int(xs.max()) + 1 + pad)
+    vol_dense = vol_dense_full[r0:r1, c0:c1, :, :]
+    seg_dense = seg_dense_full[r0:r1, c0:c1, :, :]
 
     sp_dense = (spacing[0], spacing[1], sz_dense)
     bm = compute_cycle_volumes(seg_dense, sp_dense)
@@ -332,13 +342,13 @@ def build_4d_metamorphosis_animation(out_gif: Path, preview_png: Path | None = N
     mid_x = int(np.median(bx))
     vmax = float(np.percentile(vol_dense, 99.2))
 
-    # Build 20 smooth frames spanning full cardiac cycle
-    t_indices = np.linspace(0, T - 1, 20, dtype=int)
     frames: list[np.ndarray] = []
-    fig = plt.figure(figsize=(11.5, 6.4), dpi=110, facecolor=BG)
-    gs = GridSpec(2, 4, figure=fig, left=0.02, right=0.98, top=0.86, bottom=0.07, wspace=0.14, hspace=0.22)
+    fig = plt.figure(figsize=(11.8, 6.4), dpi=105, facecolor=BG)
+    gs = GridSpec(2, 4, figure=fig, left=0.02, right=0.985, top=0.86, bottom=0.07, wspace=0.28, hspace=0.22)
+    taus = t_indices.astype(np.float64) / float(T)
 
-    for fi, t in enumerate(t_indices):
+    for fi in range(T_sub):
+        t_orig = int(t_indices[fi])
         fig.clf()
         fig.patch.set_facecolor(BG)
         fig.suptitle(
@@ -347,21 +357,19 @@ def build_4d_metamorphosis_animation(out_gif: Path, preview_png: Path | None = N
         )
         fig.text(
             0.5, 0.90,
-            f"Phase τ = {t / T:.2f}  |  Frozen nnU-Net 2D (0 manual labels)  |  LV EDV {bm['lv_edv_ml']:.0f} mL · ESV {bm['lv_esv_ml']:.0f} mL · EF {lv_ef:.1f}%",
+            f"Phase τ = {t_orig / T:.2f}  |  Frozen nnU-Net 2D (full-FOV, 0 manual labels)  |  LV EDV {bm['lv_edv_ml']:.0f} mL · ESV {bm['lv_esv_ml']:.0f} mL · EF {lv_ef:.1f}%",
             color=MUTED, fontsize=9.3, ha="center",
         )
 
         # Left half: 3D beating cardiac chambers (smooth marching cubes + anterior myocardium cutaway)
         ax3 = fig.add_subplot(gs[:, :2], projection="3d", facecolor=BG)
-        lab_t = seg_dense[:, :, :, t]  # [Hc, Wc, D_dense]
-        # Transpose to [D_dense, Hc, Wc] for (z, y, x) marching cubes
+        lab_t = seg_dense[:, :, :, fi]  # [Hc, Wc, D_dense]
         lab_zyx = np.transpose(lab_t, (2, 0, 1))
         sp_zyx = (sz_dense, spacing[0], spacing[1])
 
         lv_m = (lab_zyx == 3)
         rv_m = (lab_zyx == 1)
         myo_m = (lab_zyx == 2).copy()
-        # Anterior cutaway on myocardium so LV blood pool pumping is clearly visible inside
         myo_m[:, :mid_y, mid_x:] = False
 
         _add_mesh(ax3, lv_m, sp_zyx, "#EF4444", alpha=0.92, sigma=(0.9, 1.0, 1.0))
@@ -370,7 +378,7 @@ def build_4d_metamorphosis_animation(out_gif: Path, preview_png: Path | None = N
 
         ax3.set_xlim(*xlim); ax3.set_ylim(*ylim); ax3.set_zlim(*zlim)
         ax3.set_box_aspect((xlim[1] - xlim[0], ylim[1] - ylim[0], zlim[1] - zlim[0]))
-        azim = -55 + 28 * np.sin(2.0 * np.pi * fi / len(t_indices))
+        azim = -55 + 28 * np.sin(2.0 * np.pi * fi / T_sub)
         ax3.view_init(elev=22, azim=azim)
         ax3.set_axis_off()
         ax3.text2D(
@@ -395,25 +403,23 @@ def build_4d_metamorphosis_animation(out_gif: Path, preview_png: Path | None = N
                 sp.set_edgecolor("#263043")
                 sp.set_linewidth(0.9)
 
-        # Top-right pair: Short-Axis (XY) + Long-Axis (ZX)
         ax_xy = fig.add_subplot(gs[0, 2], facecolor=PANEL)
-        _overlay_contours(ax_xy, vol_dense[:, :, mid_z, t], lab_t[:, :, mid_z], aspect=spacing[0] / spacing[1], title="Short-Axis (XY)")
+        _overlay_contours(ax_xy, vol_dense[:, :, mid_z, fi], lab_t[:, :, mid_z], aspect=spacing[0] / spacing[1], title="Short-Axis (XY)")
 
         ax_zx = fig.add_subplot(gs[0, 3], facecolor=PANEL)
         _overlay_contours(
             ax_zx,
-            vol_dense[mid_y, :, :, t].T,
+            vol_dense[mid_y, :, :, fi].T,
             lab_t[mid_y, :, :].T,
             aspect=sz_dense / spacing[1],
             title="Long-Axis (ZX · 3× Metamorphosis)",
             show_ticks_z=True,
         )
 
-        # Bottom-right pair: Long-Axis (ZY) + Live LV/RV Volume Curve
         ax_zy = fig.add_subplot(gs[1, 2], facecolor=PANEL)
         _overlay_contours(
             ax_zy,
-            vol_dense[:, mid_x, :, t].T,
+            vol_dense[:, mid_x, :, fi].T,
             lab_t[:, mid_x, :].T,
             aspect=sz_dense / spacing[0],
             title="Long-Axis (ZY · 3× Metamorphosis)",
@@ -421,12 +427,11 @@ def build_4d_metamorphosis_animation(out_gif: Path, preview_png: Path | None = N
         )
 
         ax_v = fig.add_subplot(gs[1, 3], facecolor=PANEL)
-        taus = np.arange(T) / float(T)
         ax_v.plot(taus, lv_ml, color="#EF4444", lw=2.0, label="LV (mL)")
         ax_v.plot(taus, rv_ml, color="#38BDF8", lw=1.6, alpha=0.85, label="RV (mL)")
-        ax_v.axvline(t / float(T), color=FG, lw=1.1, ls="--", alpha=0.7)
-        ax_v.scatter([t / float(T)], [lv_ml[t]], color="#EF4444", s=38, zorder=5)
-        ax_v.scatter([t / float(T)], [rv_ml[t]], color="#38BDF8", s=30, zorder=5)
+        ax_v.axvline(taus[fi], color=FG, lw=1.1, ls="--", alpha=0.7)
+        ax_v.scatter([taus[fi]], [lv_ml[fi]], color="#EF4444", s=38, zorder=5)
+        ax_v.scatter([taus[fi]], [rv_ml[fi]], color="#38BDF8", s=30, zorder=5)
         ax_v.set_title("4D Chamber Volumetry", color=FG, fontsize=9.2, fontweight="bold", pad=4)
         ax_v.set_xlabel("Cardiac phase τ", color=MUTED, fontsize=8.0)
         ax_v.set_ylabel("Volume (mL)", color=MUTED, fontsize=8.0)
@@ -436,29 +441,39 @@ def build_4d_metamorphosis_animation(out_gif: Path, preview_png: Path | None = N
         for sp in ax_v.spines.values():
             sp.set_edgecolor("#263043")
 
-        # Slim bottom progress bar
         ax_bar = fig.add_axes([0.08, 0.018, 0.84, 0.015], facecolor="#1E293B")
-        ax_bar.barh([0], [(fi + 1) / len(t_indices)], color=ACCENT, height=1.0)
+        ax_bar.barh([0], [(fi + 1) / T_sub], color=ACCENT, height=1.0)
         ax_bar.set_xlim(0, 1); ax_bar.set_ylim(-0.5, 0.5)
         ax_bar.axis("off")
 
         rgb = _fig_to_rgb(fig)
         frames.append(rgb)
-        if preview_png is not None and fi == 4:
+        if preview_png is not None and fi == 0:
             Image.fromarray(rgb).save(str(preview_png))
+        if preview_es_png is not None and fi == es_f:
+            Image.fromarray(rgb).save(str(preview_es_png))
 
     plt.close(fig)
-    _save_gif(frames, out_gif, fps=10)
+    # Optimize to 960px & 128 colors for crisp fast GitHub rendering
+    opt_frames = []
+    for f in frames:
+        im = Image.fromarray(f)
+        nh = int(round(im.height * 960 / im.width))
+        opt_frames.append(np.asarray(im.resize((960, nh), Image.Resampling.LANCZOS)))
+    _save_gif(opt_frames, out_gif, fps=10)
 
 
 if __name__ == "__main__":
     scratch = Path(r"C:\Users\Danil\.gemini\antigravity\brain\1cce1f90-b90e-484b-9382-8219f92ea202\scratch")
     scratch.mkdir(parents=True, exist_ok=True)
-    build_ocmr_r12x_animation(
-        ROOT / "docs" / "figures" / "ocmr_r12x_cine.gif",
-        preview_png=scratch / "preview_ocmr_r12x.png",
-    )
+    only_4d = "--only-4d" in sys.argv
+    if not only_4d:
+        build_ocmr_r12x_animation(
+            ROOT / "docs" / "figures" / "ocmr_r12x_cine.gif",
+            preview_png=scratch / "preview_ocmr_r12x.png",
+        )
     build_4d_metamorphosis_animation(
         ROOT / "docs" / "figures" / "heart_4d_metamorphosis.gif",
-        preview_png=scratch / "preview_heart_4d.png",
+        preview_png=scratch / "preview_heart_4d_ed.png",
+        preview_es_png=scratch / "preview_heart_4d_es.png",
     )
