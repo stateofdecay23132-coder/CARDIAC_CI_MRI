@@ -18,5 +18,6 @@ keywords:
   - inverse problems
   - multi-coil reconstruction
   - Harmonic SENSE
-version: "research-2026-12-26"
+version: "2026-12-26"
+doi: "10.5281/zenodo.25660520"
 date-released: "2026-12-26"
