@@ -1,13 +1,18 @@
-# Contributions
+# Author contributions
 
-Each member fills in their own section and keeps it up to date. Be honest and specific: you will be asked about your own module.
+Danil Bezborodnikov (Beihang University) is the sole author of this research
+project. It originated in a group course assignment at Beihang University.
 
-| Member | Role | What I implemented | What I can explain without notes | AI assistance used for |
-|--------|------|--------------------|----------------------------------|------------------------|
-| Member 1 (Lead / Data) | Role 1 — Data Engineer | `src/inr4d/data/{acdc,dataset,sampling,patients}.py`, `scripts/download_data.py`, `notebooks/01_data_exploration.ipynb`, robust percentile normalisation & 37-patient outlier audit | NIfTI layout, anisotropic physical-extent coordinate normalisation (`sx, sy, sz`), `split_stride` / `split_alternate`, why global max-pixel outliers distort PSNR | Code review & refactoring |
-| Member 2 (Models) | Role 2 — Model Architect | `src/inr4d/models/{siren,fourier_mlp,wire,lowrank_siren,kplanes,motion_inr,multihead}.py` | SIREN initialisation (`omega_0`, `1/n`, `sqrt(6/n)/omega_0`), spectral bias vs ReLU, Gabor wavelets (WIRE), continuous SVD factorisation (`LowRankSIREN`), diffeomorphic warping ($\det J > 0$) | Prototyping `KPlanesField`, `DiffeomorphicMotionField`, unit tests |
-| Member 3 (Training) | Role 3 — Training & Optimisation | `src/inr4d/training/trainer.py`, `configs/default.yaml`, device-resident `TensorSampler`, motion importance sampling, `d2/dt2` / `d2/dz2` regularisation, Golub–Pereyra VarPro (`varpro_step`) | Adam + cosine LR decay, separable nonlinear least squares (VarPro QR/SVD), finite-difference interior smoothness penalties | VarPro numerical stability checks |
-| Member 4 (Matrix & Eval) | Role 4 — Temporal, Matrix Theory & Evaluation | `src/inr4d/matrix/{decompositions,weights}.py`, `src/inr4d/data/kspace.py`, `src/inr4d/evaluation/{metrics,baselines,geometry}.py`, `scripts/{run_experiments,run_validity,run_patients,run_matrix_benchmark,run_kspace_benchmark}.py` | Casorati SVD, Marchenko–Pastur median & Gavish–Donoho optimal singular value shrinkage, MP-PCA, Otazo L+S, 4D HOSVD, k-t undersampling & POCS, Wilcoxon paired multi-patient tests | Implementation of exact MP median & k-space FFT operators |
-| Member 5 (Viz & Report) | Role 5 — 3D/4D Visualisation & Report | `src/inr4d/viz/{figures,heart3d}.py`, `scripts/{render_4d,validate_geometry,run_adaptive_geometry_benchmark}.py`, offline WebGL 4D heart viewer, `docs/{DECISIONS,UPGRADE_REPORT,REFERENCES}.md` | Marching cubes, Taubin smoothing, slice-adaptive 2-component GMM + Empirical-Bayes shrinkage, LV papillary-muscle convex-hull inclusion, Dice / HD95 / ASSD / EF validation | WebGL shader & HTML viewer polish |
+| Role | Work |
+| --- | --- |
+| Conceptualization and methodology | Designed the study of training-free cine reconstruction and the experiments on spatial and temporal interpolation. |
+| Software | Implemented the data processing, multi-coil reconstruction and evaluation pipelines, including local low-rank estimation and Harmonic SENSE. |
+| Investigation and validation | Ran the experiments, checked numerical behavior and compared reconstructions on matched scans. |
+| Visualization and writing | Prepared figures, animations, research reports and reproduction instructions. |
 
-> **Note:** Replace `Member 1..5` with actual team member names before final submission.
+AI tools assisted with programming, debugging, review and documentation.
+The author takes responsibility for the project and its reported results.
+
+Existing algorithms, datasets, pretrained models and other external work
+remain attributable to their creators. See the [references](REFERENCES.md)
+and the experiment reports linked from the [README](../README.md).

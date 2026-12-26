@@ -1,14 +1,21 @@
-Copyright (c) 2026 Danil Bezborodnikov, Nikolai Kuzmichenko, Yi Du, Qingyun Yan, Jianxiang Liu
-(Beihang University, course project "Neural Fields for Continuous Cardiac Cine-MRI").
+Copyright (c) 2026 Danil Bezborodnikov. All rights reserved.
 
-All rights reserved.
+Evaluation and reproduction permission
 
-The source code, documentation, figures and results in this repository may be viewed for
-the purpose of evaluating the project. No permission is granted to use, copy, modify, merge,
-publish, distribute, sublicense or sell any part of it, or to use it in other research or
-publications, without prior written permission from the authors.
+You may download, make local copies of, run and privately modify the original
+software and accompanying materials solely for noncommercial evaluation
+and reproduction of the experiments reported in this repository. Keep this
+notice with all copies. You may cite the project and report your own findings.
 
-To cite this work, use the metadata in CITATION.cff.
+Other uses, including redistribution, incorporation into another project,
+republication of figures and commercial use, require prior written permission
+from the rights holder unless permitted by applicable law or platform terms.
+Contact Danil Bezborodnikov via https://github.com/stateofdecay23132-coder.
 
-The ACDC dataset is NOT part of this repository and is subject to its own terms of use
-(Bernard et al., IEEE Transactions on Medical Imaging, 2018).
+This notice covers only material in which the author holds rights. Third-party
+code, models, weights and datasets (including OCMR, ACDC, M&Ms and M&Ms-2)
+remain subject to their respective terms. This permission grants no additional
+rights to those materials.
+
+The software is provided as is, without warranty, for research evaluation only.
+It is not intended for clinical use.

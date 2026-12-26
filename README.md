@@ -1,8 +1,8 @@
 # Training-free cardiac cine MRI reconstruction
 
-We reconstruct a heartbeat from undersampled multi-coil MRI measurements. The reconstruction uses the scan itself to estimate coil sensitivities, local image structure and the strength of temporal harmonics. It has no learned weights.
+Harmonic SENSE reconstructs a heartbeat from undersampled multi-coil MRI measurements. The reconstruction uses the scan itself to estimate coil sensitivities, local image structure and the strength of temporal harmonics. It has no learned weights.
 
-On 32 [OCMR](https://www.ocmr.info/) scans, **Harmonic SENSE scored 1.42 dB higher than pretrained PromptMR+ at 12×** and **1.51 dB lower at 8×**. We tested both accelerations retrospectively on the same scans. At 12×, Harmonic SENSE scored higher on all eight 3 T scans and on five of the eleven 1.5 T scans.
+On 32 [OCMR](https://www.ocmr.info/) scans, **Harmonic SENSE scored 1.42 dB higher than pretrained PromptMR+ at 12×** and **1.51 dB lower at 8×**. The study tested both accelerations retrospectively on the same scans. At 12×, Harmonic SENSE scored higher on all eight 3 T scans and on five of the eleven 1.5 T scans.
 
 ![Paired heart-region PSNR differences for 32 OCMR scans. Harmonic SENSE scored higher on 11 scans at 8× and 20 at 12×.](docs/figures/ocmr.png)
 
@@ -116,4 +116,10 @@ This project began as a Beihang University group project on continuous represent
 
 </details>
 
-Research software. See the [license](LICENSE) for evaluation and reuse terms and [citation metadata](CITATION.cff) for authorship.
+## Authorship and rights
+
+© 2026 Danil Bezborodnikov · Beihang University · All rights reserved.
+
+The [license](LICENSE) permits local, noncommercial evaluation and reproduction of the reported experiments. For other uses, contact [Danil Bezborodnikov](https://github.com/stateofdecay23132-coder) for written permission. Third-party materials retain their own terms.
+
+[Author contributions](docs/CONTRIBUTIONS.md) · [Citation metadata](CITATION.cff) · [References](docs/REFERENCES.md)
