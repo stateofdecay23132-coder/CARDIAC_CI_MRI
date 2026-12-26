@@ -120,8 +120,6 @@ This project began as a Beihang University group project on continuous represent
 
 Bezborodnikov, D. (2026). *Training-free cardiac cine MRI reconstruction* (version 2026-12-26) [Software]. Zenodo. [https://doi.org/10.5281/zenodo.25660520](https://doi.org/10.5281/zenodo.25660520)
 
-The Zenodo metadata for this snapshot lists CC BY 4.0. The [LICENSE included in the snapshot](https://github.com/stateofdecay23132-coder/CARDIAC_CI_MRI/blob/2026-12-26/LICENSE) states different terms. Please contact the author for clarification.
-
 ## Authorship and rights
 
 © 2026 Danil Bezborodnikov · Beihang University · All rights reserved.
