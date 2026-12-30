@@ -183,3 +183,9 @@ def test_assess_pilot_enforces_030db_threshold_and_direction():
     res_fail = a2c.assess_pilot(scores, refined, ok_cost, ok_cost)
     assert res_fail["passes_vs"]["D"] is False
     assert res_fail["passes_screen"] is False
+
+
+def test_a2c_saved_report_matches_json_offline():
+    from docs.research import check_dcac_budget
+
+    check_dcac_budget.audit()
