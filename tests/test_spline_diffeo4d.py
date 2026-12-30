@@ -143,3 +143,9 @@ def test_zero_leakage_siren_and_spline_ignore_corrupted_hidden_slices():
         hidden_features=32, hidden_layers=2, steps=10, batch_size=256, seed=0,
     )
     np.testing.assert_array_equal(s_a, s_b)
+
+
+def test_phase4c_saved_report_matches_json_offline():
+    from docs.research import check_phase4c
+
+    check_phase4c.audit()
