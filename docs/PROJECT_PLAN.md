@@ -1,5 +1,7 @@
 # Project Plan: Continuous Representation of a Cardiac Cycle with an Implicit Neural Network
 
+> Historical course plan. For current experiments, decisions and submission criteria, see the [research pipeline](RESEARCH_PIPELINE_RU.md).
+
 Team of 5. This document is the single source of truth for **scope, roles, interfaces and the development pipeline**. Update it via pull request when something changes; log the reasoning in `docs/DECISIONS.md`.
 
 Timeline is given in relative weeks (W1-W6). Shift it to the real course deadline in the first meeting.

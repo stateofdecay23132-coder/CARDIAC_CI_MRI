@@ -1,0 +1,333 @@
+{
+  "archive_sha256": "53e9904a3d55062b946a658e04c0d5196d674649991b0b42cf638fa6eb4be0ec",
+  "numpy": "2.5.5",
+  "passes_screen": true,
+  "pilots": {
+    "fs_0009_1_5T.h5": {
+      "contrast_drift_db": -0.00042086700904064855,
+      "h_minus": {
+        "B": {
+          "complex_psnr": 2.411533615431175,
+          "dynamic_complex_psnr": 2.669422837770952,
+          "sense_hfen_roi": -0.11854754903273904,
+          "sense_psnr_roi": 3.1692731167937893,
+          "sense_xt_ssim": 0.07665499956921795,
+          "valK": -0.002321366048821716
+        },
+        "Q": {
+          "complex_psnr": 5.944995948946186,
+          "dynamic_complex_psnr": 3.8212715680334455,
+          "sense_hfen_roi": -0.2675359669852013,
+          "sense_psnr_roi": 7.01844655083228,
+          "sense_xt_ssim": 0.12908884544040766,
+          "valK": -0.027828948720516777
+        },
+        "S": {
+          "complex_psnr": 2.266230946509239,
+          "dynamic_complex_psnr": 2.5123338806153583,
+          "sense_hfen_roi": -0.11035469577126142,
+          "sense_psnr_roi": 3.006601760255606,
+          "sense_xt_ssim": 0.07217842196585311,
+          "valK": -0.0022098520620432716
+        },
+        "T0": {
+          "complex_psnr": 0.2844276169804303,
+          "dynamic_complex_psnr": 0.21797251350495372,
+          "sense_hfen_roi": -0.007251998462858483,
+          "sense_psnr_roi": 0.2102974628770724,
+          "sense_xt_ssim": 0.0019155326344961754,
+          "valK": -0.028675113871861946
+        },
+        "U": {
+          "complex_psnr": -0.0003924337833041136,
+          "dynamic_complex_psnr": -7.217321760322193e-05,
+          "sense_hfen_roi": -2.6513432207109222e-05,
+          "sense_psnr_roi": 0.0013506771188431799,
+          "sense_xt_ssim": -0.00011301089849058421,
+          "valK": 0.0007211155024744453
+        }
+      },
+      "passes_screen": true,
+      "refined_sense_psnr": {
+        "H": 37.34896405530547,
+        "S": 34.34278316205891
+      },
+      "scores": {
+        "B": {
+          "complex_psnr": 32.728930683456056,
+          "dynamic_complex_psnr": 33.09228522714375,
+          "sense_hfen_roi": 0.2830396230547213,
+          "sense_psnr_roi": 34.18014739688557,
+          "sense_xt_ssim": 0.8563373425304327,
+          "valK": 0.5601712025311937
+        },
+        "H": {
+          "complex_psnr": 35.14046429888723,
+          "dynamic_complex_psnr": 35.7617080649147,
+          "sense_hfen_roi": 0.16449207402198227,
+          "sense_psnr_roi": 37.34942051367936,
+          "sense_xt_ssim": 0.9329923420996507,
+          "valK": 0.557849836482372
+        },
+        "Q": {
+          "complex_psnr": 29.195468349941045,
+          "dynamic_complex_psnr": 31.940436496881254,
+          "sense_hfen_roi": 0.4320280410071836,
+          "sense_psnr_roi": 30.330973962847082,
+          "sense_xt_ssim": 0.803903496659243,
+          "valK": 0.5856787852028887
+        },
+        "S": {
+          "complex_psnr": 32.87423335237799,
+          "dynamic_complex_psnr": 33.24937418429934,
+          "sense_hfen_roi": 0.2748467697932437,
+          "sense_psnr_roi": 34.34281875342376,
+          "sense_xt_ssim": 0.8608139201337975,
+          "valK": 0.5600596885444152
+        },
+        "T0": {
+          "complex_psnr": 34.8560366819068,
+          "dynamic_complex_psnr": 35.543735551409746,
+          "sense_hfen_roi": 0.17174407248484075,
+          "sense_psnr_roi": 37.13912305080229,
+          "sense_xt_ssim": 0.9310768094651545,
+          "valK": 0.5865249503542339
+        },
+        "U": {
+          "complex_psnr": 35.140856732670535,
+          "dynamic_complex_psnr": 35.7617802381323,
+          "sense_hfen_roi": 0.16451858745418937,
+          "sense_psnr_roi": 37.34806983656052,
+          "sense_xt_ssim": 0.9331053529981412,
+          "valK": 0.5571287209798975
+        }
+      },
+      "solves": {
+        "observed": {
+          "B": {
+            "residual": 7.197970990091562e-05,
+            "steps": 28
+          },
+          "H": {
+            "extra_steps": 28,
+            "refined_residual": 7.544239792878216e-07,
+            "residual": 5.955478627583943e-05,
+            "steps": 28
+          },
+          "Q": {
+            "residual": 6.924988610990113e-06,
+            "steps": 28
+          },
+          "S": {
+            "extra_steps": 28,
+            "refined_residual": 7.767309284645307e-07,
+            "relative_ac_distance": 0.1226884655129575,
+            "residual": 6.863932503620163e-05,
+            "steps": 28
+          },
+          "T0": {
+            "residual": 0.0003751740441657603,
+            "steps": 28
+          },
+          "U": {
+            "residual": 5.8607725804904476e-05,
+            "steps": 28
+          }
+        },
+        "train": {
+          "B": {
+            "residual": 6.771575135644525e-05,
+            "steps": 28
+          },
+          "H": {
+            "residual": 5.9716876421589404e-05,
+            "steps": 28
+          },
+          "Q": {
+            "residual": 7.398841989925131e-05,
+            "steps": 28
+          },
+          "S": {
+            "relative_ac_distance": 0.12872156175217564,
+            "residual": 6.460180884459987e-05,
+            "steps": 28
+          },
+          "T0": {
+            "residual": 0.0005684506613761187,
+            "steps": 28
+          },
+          "U": {
+            "residual": 5.96514692006167e-05,
+            "steps": 28
+          }
+        }
+      },
+      "unresolved": []
+    },
+    "fs_0151_0_55T.h5": {
+      "contrast_drift_db": 0.00015691308239240698,
+      "h_minus": {
+        "B": {
+          "complex_psnr": 0.9127690188525541,
+          "dynamic_complex_psnr": 1.1334285661451347,
+          "sense_hfen_roi": -0.07018666609331398,
+          "sense_psnr_roi": 1.3741192232262733,
+          "sense_xt_ssim": 0.039542317266421656,
+          "valK": -0.003060701873840055
+        },
+        "Q": {
+          "complex_psnr": 2.8810972385365865,
+          "dynamic_complex_psnr": 1.6068736899314615,
+          "sense_hfen_roi": -0.18509199515617428,
+          "sense_psnr_roi": 4.085042371742016,
+          "sense_xt_ssim": 0.06479660649736019,
+          "valK": -0.22135479428759502
+        },
+        "S": {
+          "complex_psnr": 0.8840451783361658,
+          "dynamic_complex_psnr": 1.098117878194273,
+          "sense_hfen_roi": -0.06795957944353875,
+          "sense_psnr_roi": 1.3365047335397051,
+          "sense_xt_ssim": 0.03831846307264808,
+          "valK": -0.0030069895860060925
+        },
+        "T0": {
+          "complex_psnr": 0.5910267297067051,
+          "dynamic_complex_psnr": 0.2935903539778195,
+          "sense_hfen_roi": -0.011256634640986418,
+          "sense_psnr_roi": 0.6295309982758113,
+          "sense_xt_ssim": 0.004353856370424514,
+          "valK": -0.0007327700531698511
+        },
+        "U": {
+          "complex_psnr": -0.0009226105520063754,
+          "dynamic_complex_psnr": -0.0004435541825529299,
+          "sense_hfen_roi": 1.977903397978875e-05,
+          "sense_psnr_roi": -0.0005020825593859968,
+          "sense_xt_ssim": -1.6783631627603768e-05,
+          "valK": -0.0002969151375803447
+        }
+      },
+      "passes_screen": true,
+      "refined_sense_psnr": {
+        "H": 34.13435082015384,
+        "S": 32.797689173531744
+      },
+      "scores": {
+        "B": {
+          "complex_psnr": 30.976898061993378,
+          "dynamic_complex_psnr": 31.969016513112592,
+          "sense_hfen_roi": 0.23461676592266964,
+          "sense_psnr_roi": 32.76021053886395,
+          "sense_xt_ssim": 0.8859586048835135,
+          "valK": 0.41163084017133356
+        },
+        "H": {
+          "complex_psnr": 31.889667080845932,
+          "dynamic_complex_psnr": 33.10244507925773,
+          "sense_hfen_roi": 0.16443009982935566,
+          "sense_psnr_roi": 34.134329762090225,
+          "sense_xt_ssim": 0.9255009221499352,
+          "valK": 0.4085701382974935
+        },
+        "Q": {
+          "complex_psnr": 29.008569842309345,
+          "dynamic_complex_psnr": 31.495571389326265,
+          "sense_hfen_roi": 0.34952209498552994,
+          "sense_psnr_roi": 30.04928739034821,
+          "sense_xt_ssim": 0.860704315652575,
+          "valK": 0.6299249325850885
+        },
+        "S": {
+          "complex_psnr": 31.005621902509766,
+          "dynamic_complex_psnr": 32.004327201063454,
+          "sense_hfen_roi": 0.23238967927289442,
+          "sense_psnr_roi": 32.79782502855052,
+          "sense_xt_ssim": 0.8871824590772871,
+          "valK": 0.4115771278834996
+        },
+        "T0": {
+          "complex_psnr": 31.298640351139227,
+          "dynamic_complex_psnr": 32.80885472527991,
+          "sense_hfen_roi": 0.17568673447034208,
+          "sense_psnr_roi": 33.504798763814414,
+          "sense_xt_ssim": 0.9211470657795107,
+          "valK": 0.40930290835066335
+        },
+        "U": {
+          "complex_psnr": 31.89058969139794,
+          "dynamic_complex_psnr": 33.10288863344028,
+          "sense_hfen_roi": 0.16441032079537587,
+          "sense_psnr_roi": 34.13483184464961,
+          "sense_xt_ssim": 0.9255177057815628,
+          "valK": 0.40886705343507385
+        }
+      },
+      "solves": {
+        "observed": {
+          "B": {
+            "residual": 1.426206472388003e-05,
+            "steps": 28
+          },
+          "H": {
+            "extra_steps": 28,
+            "refined_residual": 2.7500712462824595e-07,
+            "residual": 1.1245916539337486e-05,
+            "steps": 28
+          },
+          "Q": {
+            "residual": 4.57203987025423e-06,
+            "steps": 28
+          },
+          "S": {
+            "extra_steps": 28,
+            "refined_residual": 2.7770747124122863e-07,
+            "relative_ac_distance": 0.07703389261719597,
+            "residual": 1.38353443617234e-05,
+            "steps": 28
+          },
+          "T0": {
+            "residual": 0.0002656630240380764,
+            "steps": 28
+          },
+          "U": {
+            "residual": 1.4222956451703794e-05,
+            "steps": 28
+          }
+        },
+        "train": {
+          "B": {
+            "residual": 6.84029291733168e-05,
+            "steps": 28
+          },
+          "H": {
+            "residual": 7.011923298705369e-05,
+            "steps": 28
+          },
+          "Q": {
+            "residual": 8.049460120673757e-06,
+            "steps": 28
+          },
+          "S": {
+            "relative_ac_distance": 0.07060075207079468,
+            "residual": 6.803175347158685e-05,
+            "steps": 28
+          },
+          "T0": {
+            "residual": 0.00035722245229408145,
+            "steps": 28
+          },
+          "U": {
+            "residual": 7.06202772562392e-05,
+            "steps": 28
+          }
+        }
+      },
+      "unresolved": []
+    }
+  },
+  "protocol_sha256": "99162929287b29fc33363987900e08a9c376ee75b74e701b09ffd783ea4cafb5",
+  "python": "3.12.14",
+  "scipy": "1.18.1",
+  "torch": "2.15.0+cpu"
+}

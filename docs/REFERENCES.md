@@ -1,5 +1,7 @@
 # References
 
+For cardiac cine reconstruction, see the [Harmonic SENSE literature audit](research/PRIOR_ART_RU.md) and its search record. The [external data audit](research/EXTERNAL_DATA_RU.md) distinguishes the two 2023 CMRxRecon releases, CMRxRecon2024 and the MMCMR-427K collection.
+
 Add a paper here before relying on it. Check IDs and details yourself when you cite them in the report.
 
 - Sitzmann et al., *Implicit Neural Representations with Periodic Activation Functions* (SIREN), arXiv:2006.09661

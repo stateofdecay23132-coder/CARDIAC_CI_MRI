@@ -87,9 +87,11 @@ Allowing tissue to move and change intensity improved full-image PSNR over linea
 
 [Volume synthesis code](src/inr4d/recon/metamorphosis4d.py) · [Paired results](results/phase4a_3_mnms80/PHASE4A_4A3_MNMS80_REPORT.md) · [Study summary](results/phase4a_3_mnms80/phase4a_4a3_mnms80_summary.json)
 
-The next experiment will fit one continuous field across all observed slices and cardiac phases. We plan to compare it with the three methods above on withheld data and measure how well it preserves ventricular volumes.
+The volume study is on hold. The next question is whether the Harmonic SENSE refinement improves the initial GD-FISTA reconstruction in a separate cohort. The [draft protocol](docs/research/VALIDATION_DRAFT_RU.md) describes the data and controls needed to test that question.
 
 ## Reproduction and earlier work
+
+The [research plan and change log (Russian)](docs/RESEARCH_PIPELINE_RU.md) track the evidence for Harmonic SENSE and the separate 4D study. See the [post-3H experiment history](docs/research/HANDOFF_RU.md).
 
 For the solver tests, run these commands in a fresh Python environment on Linux or macOS.
 

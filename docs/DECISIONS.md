@@ -267,3 +267,23 @@ Result (`results/clinical/cross_vendor_mnms1/CROSS_VENDOR_MNMS.md`, `results/cli
 
 
 
+
+## D-026: Separate mechanism testing from deployment and volume synthesis
+
+Date: 2026-12-30 | AI-assisted research plan, pending author review
+
+Phase 3H is the reference method at `98ad577`. A gain over its pilot cannot identify the effect of a single part of the refinement. Earlier work already uses coil-phase transport (Cheng et al., arXiv:2611.35147, equations 2, 4 and 5). Before committing GPU time, compare the existing method with a separable edge-by-frequency control that preserves both marginal weight sums. Keep the contest prototype and the volume study on separate tracks. [Living plan and amendments](RESEARCH_PIPELINE_RU.md) · [Pilot protocol](research/MECHANISM_PROTOCOL_RU.md).
+
+## D-027. Close the two-pilot ablation and separate external validation
+
+Date: 2026-12-30 | AI-assisted analysis, pending author review
+
+When the separable control matched the penalty on each edge of the pilot, H gained 0.098349 and 0.133991 dB. The first value missed the threshold in the [exploratory protocol](research/ENERGY_PROTOCOL_RU.md). Do not scale up that ablation. Keep Phase 3H unchanged. Its [archived comparison with GD-FISTA](research/ARCHIVE_PROFILE_RU.md) motivates a separate [external study design](research/VALIDATION_DRAFT_RU.md). Data provenance, a compute-matched control, licensing, sample size and budget remain open.
+
+D-028 is reserved for a separate local prototype. Presentation work is paused.
+
+## D-029. Screen the candidate 2024 release before acquiring scans
+
+Date: 2026-12-30 | AI-assisted source audit, pending author review
+
+The [organisers' notice](https://repo-prod.prod.sagebase.org/repo/v1/entity/syn57407073/wiki) withdraws two training cine SAX series. The public PromptMR+ file list contains one in each split. Exclude both entire series and recheck the current withdrawal list at the source. The [local directory inventory](research/EXTERNAL_DATA_RU.md) only reports aggregate file counts and sizes. Participant independence, permission, file integrity and study approval remain separate checks.

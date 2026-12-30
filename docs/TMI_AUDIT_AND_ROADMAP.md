@@ -1,5 +1,7 @@
 # IEEE TMI Pivot: Adversarial Audit, Mathematical Formulation & Execution Roadmap
 
+> Historical VAMP proposal. Its planned claims and thresholds do not describe Phase 3H. Follow the [research pipeline](RESEARCH_PIPELINE_RU.md) for current decisions.
+
 > **Purpose:** Permanent source of truth across `/compact` and sessions. Consolidates our internal forensic code audit, two independent adversarial reviews (Senior Area Chair / Applied Mathematician audits), empirical pre-flight sanity checks, prior-art positioning, and the phased roadmap to an **IEEE Transactions on Medical Imaging (TMI)** submission.
 
 ---
