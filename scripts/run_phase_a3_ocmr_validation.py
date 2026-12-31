@@ -485,11 +485,17 @@ def load_a3_models(
     return nn_model, pm_model
 
 
+def mid_slice_index(n_slices: int) -> int:
+    """Protocol Section 2: single mid-ventricular slice D // 2 for stacks, 0 for single-slice."""
+    return int(n_slices) // 2 if int(n_slices) > 1 else 0
+
+
 def evaluate_record(
     h5_path: Path,
     accel: int,
     device: torch.device,
     *,
+    slice_idx: int = 0,
     nn_model=None,
     pm_model=None,
     include_synergy: bool = False,
@@ -502,7 +508,7 @@ def evaluate_record(
             "(pass --allow-fallback-mask ONLY for offline smoke tests)."
         )
 
-    sl = load_ocmr_h5(str(h5_path))
+    sl = load_ocmr_h5(str(h5_path), slice_idx=int(slice_idx))
     has_noise_prescan = bool(sl.noise_samples is not None and sl.noise_samples.size > 0)
     ky_support_frac = compute_ky_support_frac(sl.kspace)
 
@@ -599,6 +605,7 @@ def evaluate_record(
 
     return {
         "file": h5_path.name,
+        "slice_idx": int(slice_idx),
         "excluded": False,
         "has_noise_prescan": has_noise_prescan,
         "ky_support_frac": ky_support_frac,
@@ -734,6 +741,7 @@ def main() -> None:
 
     mech.require(digest_file(PROTOCOL) == PROTOCOL_SHA, "A3 protocol SHA-256 mismatch")
     cohort = json.loads(COHORT_JSON.read_text(encoding="utf-8"))
+    slice_map = {r["file"]: mid_slice_index(int(r.get("slices", 1))) for r in cohort["records"]}
     target_files = args.files if args.files else [r["file"] for r in cohort["records"]]
     dev = torch.device(args.device)
 
@@ -776,6 +784,7 @@ def main() -> None:
                 h5_path,
                 acc,
                 dev,
+                slice_idx=slice_map.get(fname, 0),
                 nn_model=nn_model,
                 pm_model=pm_model,
                 include_synergy=args.include_synergy,

@@ -167,3 +167,10 @@ def test_summarize_a3_go_gate_enforces_all_protocol_thresholds():
     # Guardrail HFEN degradation > +0.005 must fail GO
     recs_hfen = [_make_rec(i, d_hfen=0.01) for i in range(12)]
     assert a3.summarize_a3(recs_hfen, 8)["passes_a3_go"] is False
+
+
+def test_mid_slice_index_matches_protocol_policy():
+    assert a3.mid_slice_index(1) == 0
+    assert a3.mid_slice_index(6) == 3
+    assert a3.mid_slice_index(11) == 5
+    assert a3.mid_slice_index(12) == 6
