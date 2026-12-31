@@ -10,7 +10,26 @@ import torch
 
 from inr4d.recon import harmonic_sense as h
 from scripts import run_phase_a3_ocmr_validation as a3
-from tests.test_harmonic_dcac_budget import _synthetic_problem
+
+
+def _synthetic_problem(H=4, W=4, T=6, C=3, seed=7):
+    rng = np.random.default_rng(seed)
+    x = (rng.normal(size=(H, W, T)) + 1j * rng.normal(size=(H, W, T))).astype(np.complex64)
+    t_ax = np.arange(T, dtype=np.float32)
+    yy, xx = np.meshgrid(np.linspace(-1.0, 1.0, H), np.linspace(-1.0, 1.0, W), indexing="ij")
+    blob = np.exp(-2.5 * (yy ** 2 + xx ** 2)).astype(np.float32)
+    x += (4.0 * blob[:, :, None] * np.sin(2.0 * np.pi * t_ax / T)[None, None, :]).astype(np.complex64)
+    s = (rng.normal(size=(C, H, W)) + 1j * rng.normal(size=(C, H, W))).astype(np.complex64)
+    s = s / np.maximum(np.sqrt(np.sum(np.abs(s) ** 2, axis=0, keepdims=True)), 1e-8)
+    mask = np.zeros((H, W, T), dtype=bool)
+    mask[H // 2 - 1 : H // 2 + 1, :, :] = True
+    for f in range(T):
+        mask[(f * 2) % H, :, f] = True
+    op = h.MultiCoilKTOperator(torch.as_tensor(s), torch.as_tensor(mask))
+    k = op.forward(torch.as_tensor(x)).numpy()
+    noise = (0.05 * (rng.normal(size=k.shape) + 1j * rng.normal(size=k.shape))).astype(np.complex64)
+    k_noisy = np.where(mask[None], k + noise, 0.0).astype(np.complex64)
+    return k_noisy, mask, s, x, 0.005
 
 
 def test_myo_hfen_computes_laplacian_before_masking():
