@@ -12,7 +12,9 @@ import hashlib
 import json
 import math
 import platform
+import shutil
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 
@@ -29,7 +31,7 @@ from scripts import audit_harmonic_dcac_budget as a2c
 from scripts import audit_harmonic_mechanism as mech
 from scripts import run_phase3h as bench
 from scripts.run_phase2_ocmr_benchmark import ensure_ocmr_file
-from scripts.run_phase3a_ocmr_downstream import _compute_dc_residual
+from scripts.run_phase3a_ocmr_downstream import _compute_dc_residual, _rss_from_xhat
 from scripts.run_phase3d_promptmr_and_prospective import (
     _atomic_write_json,
     _compute_metrics_rss_from_rss as rss_scores,
@@ -187,6 +189,15 @@ def run_a3_physics_arms(
 # ---------------------------------------------------------------------------
 # 2. Anatomical myocardium metrics and 6 mechanistic diagnostics (Section 5.4)
 # ---------------------------------------------------------------------------
+def compute_ky_support_frac(kspace: np.ndarray) -> float:
+    """Fraction of ky phase-encoding lines with nonzero signal in raw kspace [C, H, W, T]."""
+    k = np.asarray(kspace)
+    if k.ndim != 4 or k.shape[1] == 0:
+        raise ValueError(f"Expected 4D kspace [C, H, W, T], got {k.shape}")
+    ky_active = np.any(np.abs(k) > 0, axis=(0, 2, 3))
+    return float(np.mean(ky_active))
+
+
 def extract_myo_boundary_mask(myo_mask: np.ndarray) -> np.ndarray:
     """1-pixel endocardial + epicardial boundary ring for each frame [H, W, T]."""
     m = np.asarray(myo_mask, dtype=bool)
@@ -260,6 +271,48 @@ def compute_myo_anatomical_metrics(
         out["myo_boundary_mag_rmse"] = None
         out["myo_boundary_complex_rmse"] = None
 
+    # 6. Myocardium x-t SSIM on tight bounding box of myo_2d
+    myo_2d = np.any(myo, axis=-1)
+    ys, xs = np.nonzero(myo_2d)
+    if ys.size >= 4 and (int(ys.max()) - int(ys.min()) >= 2) and (int(xs.max()) - int(xs.min()) >= 2):
+        myo_bbox = (
+            int(ys.min()),
+            int(ys.max()) + 1,
+            int(xs.min()),
+            int(xs.max()) + 1,
+            int(round(float(np.mean(ys)))),
+            int(round(float(np.mean(xs)))),
+        )
+        out["myo_xt_ssim"] = float(rss_scores(mag, sense_ref, myo_bbox)["xt_ssim"])
+    else:
+        out["myo_xt_ssim"] = None
+
+    return out
+
+
+def compute_rss_only_metrics(
+    rss_hat: np.ndarray,
+    gt_rss: np.ndarray,
+    roi: tuple[int, ...],
+    myo_mask: np.ndarray | None,
+) -> dict:
+    """Common RSS-only metrics for PromptMR+ and physics-arm RSS parity (no complex/valK)."""
+    img = np.asarray(rss_hat, dtype=np.float64)
+    ref = np.asarray(gt_rss, dtype=np.float64)
+    r_sc = rss_scores(img, ref, roi)
+    out: dict = {
+        "output_type": "rss_magnitude_only",
+        "heart_roi_rss_psnr": float(r_sc["psnr_roi"]),
+        "heart_roi_rss_ssim": float(r_sc["ssim_roi"]),
+        "heart_roi_rss_hfen": float(r_sc["hfen_roi"]),
+        "heart_roi_rss_xt_ssim": float(r_sc["xt_ssim"]),
+    }
+    if myo_mask is not None and int(np.sum(myo_mask)) >= 20:
+        myo = np.asarray(myo_mask, dtype=bool)
+        peak = float(np.percentile(ref, 99.5))
+        mse = float(np.mean((img[myo] - ref[myo]) ** 2))
+        out["myo_rss_psnr"] = float(10.0 * math.log10((peak ** 2) / max(mse, 1e-20)))
+        out["myo_rss_hfen"] = bench.myo_hfen(img, ref, myo)
     return out
 
 
@@ -383,16 +436,75 @@ def _fallback_dynamic_ring_mask(gt_rss: np.ndarray, roi: tuple[int, int, int, in
     return np.repeat(ring[..., None], T, axis=-1)
 
 
+def load_a3_models(
+    nnunet_cache: Path,
+    promptmr_cache: Path,
+    *,
+    need_nnunet: bool,
+    need_promptmr: bool,
+    device: torch.device,
+):
+    """Fail-loud loader for SHA-256-locked nnU-Net Task027_ACDC and PromptMR+ weights."""
+    nn_model = None
+    pm_model = None
+    if need_nnunet:
+        from inr4d.models.nnunet2d import ensure_nnunet_acdc_2d_checkpoint, load_nnunet_acdc_2d
+
+        nnunet_cache.mkdir(parents=True, exist_ok=True)
+        path = ensure_nnunet_acdc_2d_checkpoint(str(nnunet_cache), fold=0)
+        bench._check_weights(path, bench.NN_SHA)
+        nn_model = load_nnunet_acdc_2d(checkpoint_path=path, device=device)
+
+    if need_promptmr:
+        from inr4d.models.promptmr_plus import (
+            PROMPTMR_PLUS_REPO_URL,
+            ensure_promptmr_plus_assets,
+            load_promptmr_plus_cmr24,
+        )
+
+        promptmr_cache.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            checkout = Path(tmp) / "PromptMR-plus"
+            subprocess.run(["git", "init", "-q", str(checkout)], check=True)
+            subprocess.run(
+                ["git", "fetch", "-q", "--depth=1", PROMPTMR_PLUS_REPO_URL, bench.PM_REV],
+                cwd=checkout,
+                check=True,
+            )
+            subprocess.run(["git", "checkout", "-q", "--detach", bench.PM_REV], cwd=checkout, check=True)
+            cached = promptmr_cache / "promptmr-plus-cmr24.ckpt"
+            if cached.exists():
+                shutil.copyfile(cached, Path(tmp) / cached.name)
+            _, local = ensure_promptmr_plus_assets(tmp)
+            bench._check_weights(local, bench.PM_SHA)
+            if not cached.exists():
+                shutil.copyfile(local, cached.with_suffix(".part"))
+                cached.with_suffix(".part").replace(cached)
+            pm_model = load_promptmr_plus_cmr24(tmp, device=device)
+
+    return nn_model, pm_model
+
+
 def evaluate_record(
     h5_path: Path,
     accel: int,
     device: torch.device,
     *,
+    nn_model=None,
+    pm_model=None,
     include_synergy: bool = False,
+    include_clinical: bool = False,
     allow_fallback_mask: bool = False,
 ) -> dict:
+    if nn_model is None and not allow_fallback_mask:
+        raise ValueError(
+            "nnU-Net model is required for A3 pseudo-label myocardium masks "
+            "(pass --allow-fallback-mask ONLY for offline smoke tests)."
+        )
+
     sl = load_ocmr_h5(str(h5_path))
     has_noise_prescan = bool(sl.noise_samples is not None and sl.noise_samples.size > 0)
+    ky_support_frac = compute_ky_support_frac(sl.kspace)
 
     mask, r_eff = make_vista_kt_mask(*sl.kspace.shape[1:], accel=accel, pe_axis=0)
     try:
@@ -402,11 +514,23 @@ def evaluate_record(
             "file": h5_path.name,
             "excluded": True,
             "has_noise_prescan": has_noise_prescan,
+            "ky_support_frac": ky_support_frac,
             "reason": str(exc),
         }
     imgs_obs, costs_obs = run_a3_physics_arms(
         k_obs, mask, smaps_obs, var_obs, device, include_synergy=include_synergy
     )
+
+    pm_rss = None
+    pm_sec = None
+    if pm_model is not None:
+        from inr4d.models.promptmr_plus import reconstruct_2dt_promptmr_plus
+
+        t_pm0 = time.perf_counter()
+        pm_rss = reconstruct_2dt_promptmr_plus(
+            pm_model, k_obs, mask, device=device, periodic=True, compute_sens_per_coil=True
+        )["rss_reconstructed"]
+        pm_sec = float(time.perf_counter() - t_pm0)
 
     # Strict valK split: hold out 10% outer ky BEFORE whitening, Walsh, F36, weights
     train_mask, val_mask = bench.val_split(mask)
@@ -424,29 +548,46 @@ def evaluate_record(
     full_w = bench.whiten_with(w_obs, sl.kspace)
     gt_rss, proj_ref, sense_ref, roi = bench.reference(full_w, smaps_obs, device)
 
-    # Fixed reference myocardium mask (nnU-Net pseudo-label on fully sampled RSS, or smoke fallback)
+    # Fixed reference myocardium mask (frozen nnU-Net pseudo-label, or smoke fallback)
     myo_mask = None
+    pred_lbl = None
+    gt_ref = None
     mask_source = "none"
-    try:
-        from scripts.run_phase3a_ocmr_downstream import _extract_gt_reference
+    myo_exclusion_reason = None
 
-        gt_ref = _extract_gt_reference(gt_rss.astype(np.float32), device=device)
-        pred_lbl = gt_ref.get("pred_mask")
-        if pred_lbl is not None and int(np.sum(pred_lbl == 2)) >= 20:
+    if nn_model is not None:
+        pred_lbl, gt_ref = bench.reference_mask(sl, nn_model, device)
+        n_myo = int(np.sum(pred_lbl == 2))
+        lv_eda = float(gt_ref.get("lv_eda_cm2", 0.0))
+        lv_esa = float(gt_ref.get("lv_esa_cm2", 0.0))
+        if n_myo >= 20 and lv_eda > 0.0 and lv_esa > 0.0:
             myo_mask = (pred_lbl == 2)
             mask_source = "nnunet_pseudo_label"
-    except Exception:
-        myo_mask = None
-
-    if myo_mask is None and allow_fallback_mask:
+        else:
+            myo_exclusion_reason = f"invalid_nnunet_ref(myo_vox={n_myo},lv_eda={lv_eda:.2f},lv_esa={lv_esa:.2f})"
+    elif allow_fallback_mask:
         myo_mask = _fallback_dynamic_ring_mask(gt_rss, roi)
         mask_source = "fallback_smoke_only"
 
-    scores = {}
+    spacing = tuple(sl.meta["spacing_yx_mm"]) if "spacing_yx_mm" in sl.meta else None
+    scores: dict[str, dict] = {}
     for arm, x_hat in imgs_obs.items():
         m_dict = compute_myo_anatomical_metrics(x_hat, sense_ref, proj_ref, gt_rss, roi, myo_mask)
         m_dict["valK"] = valk[arm]
+        img_rss = _rss_from_xhat(x_hat, smaps_obs)
+        rss_m = compute_rss_only_metrics(img_rss, gt_rss, roi, myo_mask)
+        m_dict["myo_rss_psnr"] = rss_m.get("myo_rss_psnr")
+        m_dict["myo_rss_hfen"] = rss_m.get("myo_rss_hfen")
+        if include_clinical and nn_model is not None and pred_lbl is not None and myo_mask is not None and spacing is not None:
+            m_dict["clinical"] = bench.clinical_scores(nn_model, img_rss, gt_rss, pred_lbl, gt_ref, spacing, device)
         scores[arm] = m_dict
+
+    if pm_rss is not None:
+        pm_dict = compute_rss_only_metrics(pm_rss, gt_rss, roi, myo_mask)
+        pm_dict["total_sec"] = pm_sec
+        if include_clinical and nn_model is not None and pred_lbl is not None and myo_mask is not None and spacing is not None:
+            pm_dict["clinical"] = bench.clinical_scores(nn_model, pm_rss, gt_rss, pred_lbl, gt_ref, spacing, device)
+        scores["PromptMR+"] = pm_dict
 
     mech_diag = (
         compute_mechanistic_diagnostics(
@@ -460,6 +601,7 @@ def evaluate_record(
         "file": h5_path.name,
         "excluded": False,
         "has_noise_prescan": has_noise_prescan,
+        "ky_support_frac": ky_support_frac,
         "h5_sha256": digest_binary_file(h5_path),
         "mask_sha256": bench.digest(mask),
         "shape": [int(v) for v in sl.kspace.shape],
@@ -467,6 +609,7 @@ def evaluate_record(
         "r_eff": float(r_eff),
         "mask_source": mask_source,
         "myo_valid": bool(myo_mask is not None),
+        "myo_exclusion_reason": myo_exclusion_reason,
         "roi": [int(v) for v in roi],
         "scores": scores,
         "costs": costs_obs,
@@ -480,6 +623,8 @@ def summarize_a3(records: list[dict], accel: int) -> dict:
         "accel": int(accel),
         "n_total": len(records),
         "n_valid_myo": len(valid),
+        "n_excluded_kspace": sum(1 for r in records if r.get("excluded")),
+        "n_excluded_myo": sum(1 for r in records if not r.get("excluded") and not r.get("myo_valid")),
         "underpowered": len(valid) < 10,
         "paired_H_minus": {},
         "passes_a3_go": False,
@@ -487,16 +632,71 @@ def summarize_a3(records: list[dict], accel: int) -> dict:
     if not valid:
         return out
 
-    for comp in ("D", "F72", "QT", "F36"):
+    comps = ["D", "F72", "QT", "F36"]
+    for syn_arm in SYNERGY_ARMS:
+        if all(syn_arm in r["scores"] for r in valid):
+            comps.append(syn_arm)
+
+    for comp in comps:
         out["paired_H_minus"][comp] = {}
-        for k in ("myo_sense_psnr", "myo_hfen", "myo_dynamic_complex_psnr", "valK", "sense_psnr_roi"):
-            diffs = [r["scores"]["H"][k] - r["scores"][comp][k] for r in valid if r["scores"]["H"].get(k) is not None]
+        for k in (
+            "myo_sense_psnr",
+            "myo_hfen",
+            "myo_dynamic_complex_psnr",
+            "myo_xt_ssim",
+            "myo_curve_nrmse",
+            "valK",
+            "sense_psnr_roi",
+        ):
+            diffs = [
+                r["scores"]["H"][k] - r["scores"][comp][k]
+                for r in valid
+                if r["scores"]["H"].get(k) is not None and r["scores"][comp].get(k) is not None
+            ]
             if diffs:
                 out["paired_H_minus"][comp][k] = _bootstrap_ci(diffs)
 
-    # Spearman correlation: (H - D) myo_sense_psnr vs gt_myo_low_k_frac
+    # Comparative RSS-only summary vs PromptMR+ (explicitly outside GO gate)
+    if all("PromptMR+" in r["scores"] for r in valid):
+        pm_comp = {}
+        for k in ("heart_roi_rss_psnr", "myo_rss_psnr", "myo_rss_hfen"):
+            diffs = [
+                r["scores"]["H"][k] - r["scores"]["PromptMR+"][k]
+                for r in valid
+                if r["scores"]["H"].get(k) is not None and r["scores"]["PromptMR+"].get(k) is not None
+            ]
+            if diffs:
+                pm_comp[k] = _bootstrap_ci(diffs)
+        out["comparative_H_minus_PromptMR_plus_rss"] = pm_comp
+
+    # Mechanistic per-band error summary (H vs D) & Spearman correlation
     gains = [r["scores"]["H"]["myo_sense_psnr"] - r["scores"]["D"]["myo_sense_psnr"] for r in valid]
     low_k = [r["mechanistic"]["gt_myo_low_k_frac"] for r in valid]
+    out["mechanistic_summary"] = {
+        "mean_myo_energy_ratio_d_over_h": float(
+            np.mean([r["mechanistic"]["myo_energy_ratio_d_over_h"] for r in valid])
+        ),
+        "mean_gt_myo_low_k_frac": float(np.mean(low_k)),
+        "mean_low_k1_3_mse_ratio_H_over_D": float(
+            np.mean(
+                [
+                    r["mechanistic"]["per_harmonic_myo_mse_H"]["low_k1_3"]
+                    / max(r["mechanistic"]["per_harmonic_myo_mse_D"]["low_k1_3"], 1e-20)
+                    for r in valid
+                ]
+            )
+        ),
+        "mean_high_k4plus_mse_ratio_H_over_D": float(
+            np.mean(
+                [
+                    r["mechanistic"]["per_harmonic_myo_mse_H"]["high_k4plus"]
+                    / max(r["mechanistic"]["per_harmonic_myo_mse_D"]["high_k4plus"], 1e-20)
+                    for r in valid
+                ]
+            )
+        ),
+        "max_parseval_rel_err": float(max(r["mechanistic"]["parseval_rel_err"] for r in valid)),
+    }
     if len(valid) >= 3:
         rho, pval = spearmanr(gains, low_k)
         out["spearman_gain_vs_low_k"] = {"rho": float(rho), "pvalue": float(pval)}
@@ -520,11 +720,15 @@ def summarize_a3(records: list[dict], accel: int) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache-dir", type=Path, default=Path("data/ocmr"))
+    parser.add_argument("--nnunet-cache", type=Path, default=Path("data/nnunet_acdc"))
+    parser.add_argument("--promptmr-cache", type=Path, default=Path("data/promptmr_cache"))
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--accels", type=int, nargs="+", default=[8])
     parser.add_argument("--files", type=str, nargs="*", default=None, help="Optional subset for smoke test")
     parser.add_argument("--device", type=str, default="cuda" if torch.cuda.is_available() else "cpu")
     parser.add_argument("--include-synergy", action="store_true")
+    parser.add_argument("--include-clinical", action="store_true")
+    parser.add_argument("--include-promptmr", action="store_true")
     parser.add_argument("--allow-fallback-mask", action="store_true")
     args = parser.parse_args()
 
@@ -532,6 +736,14 @@ def main() -> None:
     cohort = json.loads(COHORT_JSON.read_text(encoding="utf-8"))
     target_files = args.files if args.files else [r["file"] for r in cohort["records"]]
     dev = torch.device(args.device)
+
+    nn_model, pm_model = load_a3_models(
+        args.nnunet_cache,
+        args.promptmr_cache,
+        need_nnunet=(not args.allow_fallback_mask) or args.include_clinical,
+        need_promptmr=args.include_promptmr,
+        device=dev,
+    )
 
     state = {
         "protocol_sha256": PROTOCOL_SHA,
@@ -564,19 +776,29 @@ def main() -> None:
                 h5_path,
                 acc,
                 dev,
+                nn_model=nn_model,
+                pm_model=pm_model,
                 include_synergy=args.include_synergy,
+                include_clinical=args.include_clinical,
                 allow_fallback_mask=args.allow_fallback_mask,
             )
             state["records"][acc_key][fname] = rec
             _atomic_write_json(str(args.out), state)
             if rec.get("myo_valid"):
                 hd = rec["scores"]["H"]["myo_sense_psnr"] - rec["scores"]["D"]["myo_sense_psnr"]
+                pm_s = ""
+                if "PromptMR+" in rec["scores"] and rec["scores"]["H"].get("myo_rss_psnr") is not None:
+                    d_pm = rec["scores"]["H"]["myo_rss_psnr"] - rec["scores"]["PromptMR+"]["myo_rss_psnr"]
+                    pm_s = f" | Myo RSS H-PMR+={d_pm:+.3f} dB"
                 print(
                     f"[A3 {acc_key}] {fname} | mask={rec['mask_source']} | "
-                    f"Myo SENSE H-D={hd:+.3f} dB | D/H_myo={rec['mechanistic']['myo_energy_ratio_d_over_h']:.2f}x"
+                    f"Myo SENSE H-D={hd:+.3f} dB | D/H_myo={rec['mechanistic']['myo_energy_ratio_d_over_h']:.2f}x{pm_s}"
                 )
             else:
-                print(f"[A3 {acc_key}] {fname} | myo_valid=False ({rec.get('reason', rec.get('mask_source'))})")
+                print(
+                    f"[A3 {acc_key}] {fname} | myo_valid=False "
+                    f"({rec.get('reason') or rec.get('myo_exclusion_reason') or rec.get('mask_source')})"
+                )
 
         state["summaries"][acc_key] = summarize_a3(list(state["records"][acc_key].values()), acc)
         _atomic_write_json(str(args.out), state)

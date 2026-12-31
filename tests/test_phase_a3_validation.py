@@ -88,3 +88,82 @@ def test_a3_cohort_json_has_zero_overlap_with_prior_results():
     used_3h = {r["file"] for r in locked["records"]}
     forbidden = used_3h | {"fs_0038_3T.h5", "fs_0055_1_5T.h5"}
     assert set(files).isdisjoint(forbidden)
+
+
+def test_myo_xt_ssim_and_ky_support_logging():
+    """Verify myo_xt_ssim is finite in [-1, 1] and ky_support_frac detects partial Fourier."""
+    k, mask, _, x_gt, _ = _synthetic_problem(H=16, W=16, T=8, C=2, seed=127)
+    k_full = np.ones((2, 16, 16, 8), dtype=np.complex64)
+    k_pf = k_full.copy()
+    k_pf[:, :4, :, :] = 0.0
+    assert a3.compute_ky_support_frac(k_full) == 1.0
+    assert abs(a3.compute_ky_support_frac(k_pf) - 0.75) < 1e-12
+
+    ref = np.abs(x_gt).astype(np.float64)
+    myo = np.zeros((16, 16, 8), dtype=bool)
+    myo[4:12, 4:12, :] = True
+    roi = (2, 14, 2, 14, 8, 8)
+    m = a3.compute_myo_anatomical_metrics(x_gt, ref, x_gt, ref, roi, myo)
+    assert m["myo_xt_ssim"] is not None
+    assert -1.0 <= m["myo_xt_ssim"] <= 1.0
+
+
+def test_evaluate_record_fails_loud_without_nnunet_or_fallback():
+    """Verify no silent fallback when nn_model is None and allow_fallback_mask is False."""
+    import pytest
+
+    with pytest.raises(ValueError, match="nnU-Net model is required"):
+        a3.evaluate_record(
+            Path("nonexistent.h5"),
+            accel=8,
+            device=torch.device("cpu"),
+            nn_model=None,
+            allow_fallback_mask=False,
+        )
+
+
+def test_summarize_a3_go_gate_enforces_all_protocol_thresholds():
+    """Verify passes_a3_go requires n_valid >= 10 and every pre-registered threshold."""
+    def _make_rec(idx: int, d_psnr: float = 0.45, d_hfen: float = -0.01, d_valk: float = -0.002):
+        base = {
+            "myo_sense_psnr": 30.0,
+            "myo_hfen": 0.20,
+            "myo_dynamic_complex_psnr": 28.0,
+            "myo_xt_ssim": 0.90,
+            "myo_curve_nrmse": 0.05,
+            "valK": 0.40,
+            "sense_psnr_roi": 32.0,
+        }
+        h_sc = dict(base)
+        h_sc["myo_sense_psnr"] += d_psnr
+        h_sc["myo_hfen"] += d_hfen
+        h_sc["myo_dynamic_complex_psnr"] += 0.30
+        h_sc["valK"] += d_valk
+        return {
+            "file": f"rec_{idx}.h5",
+            "excluded": False,
+            "myo_valid": True,
+            "scores": {"H": h_sc, "D": base, "F72": base, "QT": base, "F36": base},
+            "mechanistic": {
+                "myo_energy_ratio_d_over_h": 1.8,
+                "gt_myo_low_k_frac": 0.75 + 0.01 * idx,
+                "per_harmonic_myo_mse_H": {"low_k1_3": 0.8, "high_k4plus": 0.2},
+                "per_harmonic_myo_mse_D": {"low_k1_3": 1.0, "high_k4plus": 0.3},
+                "parseval_rel_err": 1e-12,
+            },
+        }
+
+    recs_12 = [_make_rec(i) for i in range(12)]
+    assert a3.summarize_a3(recs_12, 8)["passes_a3_go"] is True
+
+    # Underpowered (< 10 valid) must fail GO
+    assert a3.summarize_a3(recs_12[:9], 8)["passes_a3_go"] is False
+    assert a3.summarize_a3(recs_12[:9], 8)["underpowered"] is True
+
+    # Margin below +0.30 dB must fail GO
+    recs_low = [_make_rec(i, d_psnr=0.25) for i in range(12)]
+    assert a3.summarize_a3(recs_low, 8)["passes_a3_go"] is False
+
+    # Guardrail HFEN degradation > +0.005 must fail GO
+    recs_hfen = [_make_rec(i, d_hfen=0.01) for i in range(12)]
+    assert a3.summarize_a3(recs_hfen, 8)["passes_a3_go"] is False
