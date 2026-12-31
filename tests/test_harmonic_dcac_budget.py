@@ -185,6 +185,69 @@ def test_assess_pilot_enforces_030db_threshold_and_direction():
     assert res_fail["passes_screen"] is False
 
 
+def test_diagnostic_normal_uncounted_does_not_mutate_counters():
+    """Regression test for Audit #3: diagnostic residuals must add 0 to A/A^H/normal counters."""
+    for H, W in ((2, 2), (4, 4)):
+        k, mask, s, x, _ = _synthetic_problem(H=H, W=W, T=4, C=2, seed=71)
+        op = a2c.CountedMultiCoilOperator(torch.as_tensor(s), torch.as_tensor(mask))
+        xt = torch.as_tensor(x)
+        r_uncounted = op.normal_uncounted(xt)
+        assert op.a_calls == 0 and op.ah_calls == 0 and op.normal_calls == 0
+        r_counted = op.normal(xt)
+        assert op.normal_calls == 1 and op.a_calls == 1 and op.ah_calls == 1
+        torch.testing.assert_close(r_uncounted, r_counted, rtol=0.0, atol=0.0)
+
+
+def test_uses_gram_detection_handles_bound_method_identity(monkeypatch):
+    """Regression test for Audit #2: bound method comparison must use != instead of is not."""
+    k, mask, s, p, v = _synthetic_problem(H=4, W=4, T=4, C=2, seed=73)
+    # Force FFT fallback in _cartesian_normal
+    monkeypatch.setattr(h, "_cartesian_normal", lambda op: op.normal)
+    f36_dummy = {
+        "stage1_sec": 0.0,
+        "a_calls_total": 0,
+        "ah_calls_total": 0,
+        "fft_normal_calls": 0,
+        "svd_calls": 0,
+    }
+    _, costs, _ = a2c.run_pcg_arms(k, mask, s, p, v, f36_dummy, refine=False)
+    for arm in a2c.PCG_ARMS:
+        assert costs[arm]["gram_normal_calls"] == 0
+        assert costs[arm]["fft_normal_calls"] > 0
+
+
+def test_qt_temporal_only_components_skip_spatial_weights():
+    """Regression test for Audit #5: QT/QT_u temporal-only builder matches full builder bit-exact."""
+    _, _, s, p, v = _synthetic_problem(H=4, W=5, T=6, C=3, seed=79)
+    comp_full = a2c.build_image_space_components(p, s, v, use_transport=True)
+    comp_qt = a2c.build_temporal_only_components(p, v)
+    assert "w_dc" not in comp_qt and "w_ac" not in comp_qt
+    for arm in ("QT_u", "QT"):
+        d_full, l_full = a2c.components_to_spectral_precision(comp_full, arm)
+        d_qt, l_qt = a2c.components_to_spectral_precision(comp_qt, arm)
+        torch.testing.assert_close(d_full, d_qt, rtol=0.0, atol=0.0)
+        assert len(l_full) == len(l_qt) == 2
+
+
+def test_edge_level_concavity_counterexample_with_smoothing():
+    """Regression test for Audit #1: with spatial smoothing sigma=1.25, E_D(e)/E_H(e) can be < 1."""
+    H, W, T = 4, 4, 4
+    # Construct D_{ek} with concentrated spatial spike in k=2 (Nyquist) at a neighbor edge,
+    # and k=1,3 active at edge (0,0) so L_{e,2} >> L_{e,1} while D_{e,2} == 0.
+    D_arr = np.zeros((H, W, T - 1), dtype=np.float64)
+    D_arr[0, 0, 0] = 1.0  # k=1
+    D_arr[0, 0, 2] = 1.0  # k=3
+    D_arr[1, 1, 1] = 20.0  # k=2 spike on nearby pixel, bleeds into L[0,0,1] via Gaussian sigma=1.25
+    L_arr = np.stack([a2c._pool_np(D_arr[:, :, idx]) for idx in range(T - 1)], axis=-1)
+    v = 1.0
+    D_e = D_arr[0, 0]
+    L_e = L_arr[0, 0]
+    L_bar = float(np.mean(L_e))
+    e_h = float(np.sum(v * D_e / (v + L_e)) / 3.0)
+    e_d = float((v / (v + L_bar)) * np.sum(D_e) / 3.0)
+    assert e_d / e_h < 1.0
+
+
 def test_a2c_saved_report_matches_json_offline():
     from docs.research import check_dcac_budget
 

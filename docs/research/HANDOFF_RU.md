@@ -103,3 +103,14 @@ python docs/research/check_phase4c1.py
   - Ключевые факты: (1) `min_cell_det_j` выявил инверсию ячеек у `svf_harmonic_cubic` на `7/10` пациентах (`−5,103`) при положительном центрально-разностном `min_det_j = +0,006`; (2) после замены one-hot `argmax` на 2D SDF классический `cubic_sdf_z` (`0,7` с) обошёл `svf_harmonic_cubic` (`83,9` с) по `Mean Dice` (`0,8361` vs `0,8126`, CI `[−0,0460; −0,0037]`), `LV Dice` (`0,9170` vs `0,9051`), `ESV` (`1,75` vs `2,45` мЛ) и `EF` (`1,19` vs `1,40` п.п.); (3) выигрыш SVF сохранился только по PSNR/SSIM/HFEN интенсивности (`+0,58..+1,04` дБ).
 
 **Что проверить второму агенту при холодном аудите R21:** корректность `bilinear_cell_jacobian_mm` и `masks_to_sdf_2d_stack`, воспроизводимость `check_phase4c1.py`, отсутствие изменений в замороженных `harmonic_sense.py`, `metamorphosis4d.py`, `src/inr4d/data/*`, `results/`.
+
+---
+
+## 7. Обновление после аудита A2c (`d619de6`) -> исправления A2c и готовность Stage A3 (R22 / D-033)
+
+- **Закрыты все 7 замечаний аудита A2c:**
+  - Код [audit_harmonic_dcac_budget.py](../../scripts/audit_harmonic_dcac_budget.py): `normal_uncounted()` (#3), `normal_fn != op.normal` (#2), `build_temporal_only_components()` для `QT`/`QT_u` (#5), плюс 4 регрессионных теста в [test_harmonic_dcac_budget.py](../../tests/test_harmonic_dcac_budget.py) (включая контрпример $4\times 4, T=4$ с $E_D(e)/E_H(e) < 1$ при $\sigma=1{,}25$).
+  - Документация [DCAC_BUDGET_RESULTS_RU.md](DCAC_BUDGET_RESULTS_RU.md): исправлено объяснение вогнутости (#1), сужено утверждение о синергии (#4), уточнена формулировка про БПФ (#6) и «равный бюджет» (#7); `dcac_budget_pilots.json` пересчитан с побитово идентичными PSNR/HFEN/valK и точными счётчиками (`66/74`, `102/110`, `138/146`).
+- **Зафиксирован Stage A3 (без запуска масштабного GPU-прогона до согласования):**
+  - Полный аудит всех JSON в `results/` выявил 2 ранее использованных SAX-файла среди 17 кандидатов (`fs_0038_3T.h5` и `fs_0055_1_5T.h5`) -> в [a3_ocmr_cohort.json](a3_ocmr_cohort.json) зафиксированы **15 строго неиспользованных SAX+sym+noa записей** (0,55 Т: 2, 1,5 Т: 7, 3,0 Т: 6; анализ record-level; 1 средний срез на многосрезовый стек).
+  - Зафиксирован [A3_OCMR_HELD_OUT_PROTOCOL_RU.md](A3_OCMR_HELD_OUT_PROTOCOL_RU.md) (SHA-256 `5883344d1ea46f2612922d1db7253590817a1e7f06e8afb4e5666cff3aed8965`), реализованы [run_phase_a3_ocmr_validation.py](../../scripts/run_phase_a3_ocmr_validation.py) (анатомические метрики миокарда + 6 механистических диагностик + факторная абляция `H_space_only`/`H_time_only`), [test_phase_a3_validation.py](../../tests/test_phase_a3_validation.py) и [15_colab_phase_a3_ocmr_validation.ipynb](../../notebooks/15_colab_phase_a3_ocmr_validation.ipynb).

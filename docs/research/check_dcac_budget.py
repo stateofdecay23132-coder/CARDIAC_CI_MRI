@@ -99,7 +99,7 @@ def audit() -> None:
 
     data = json.loads(json_path.read_bytes())
     check(
-        digest(json_path) == "b3bbbd5fb805519657e5c8f08af72212324d2a54396a31c881165ae2f99951a6",
+        digest(json_path) == "a10b0fd0ed33174c8cf93bae66bc69afecae6791a9fc1fb7b70b4c2f7812db2e",
         "dcac_budget_pilots.json changed",
     )
     check(digest(proto_path) == data["protocol_sha256"], "DCAC_BUDGET_PROTOCOL_RU.md changed")

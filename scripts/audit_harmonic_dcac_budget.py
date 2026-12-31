@@ -65,6 +65,35 @@ class CountedMultiCoilOperator(MultiCoilKTOperator):
         self.normal_calls += 1
         return super().normal(x)
 
+    def normal_uncounted(self, x: torch.Tensor) -> torch.Tensor:
+        """Diagnostic A^H A(x) evaluation that does NOT mutate a_calls / ah_calls / normal_calls."""
+        return MultiCoilKTOperator.adjoint(self, MultiCoilKTOperator.forward(self, x))
+
+
+def build_temporal_only_components(
+    pilot: np.ndarray,
+    variance: float,
+) -> dict:
+    """Build only temporal-FD weights (beta_qt, beta_qtu) without unused spatial edge weights."""
+    p = np.asarray(pilot, dtype=np.complex128)
+    if p.ndim != 3:
+        raise ValueError("Expected 3D pilot [H, W, T]")
+    t = p.shape[-1]
+    if t < 2 or not math.isfinite(variance) or variance <= 0:
+        raise ValueError("Expected T >= 2 and finite positive noise variance")
+    p_bar = np.mean(p, axis=-1)
+    p_tilde = p - p_bar[..., None]
+    dyn_power = _pool_np(np.mean(np.abs(p_tilde) ** 2, axis=-1))
+    dyn_power_global = float(np.mean(dyn_power))
+    t_scale = float(variance) * (t * t - 1.0) / (12.0 * t)
+    beta_qt = t_scale / (dyn_power + float(variance) / t)
+    beta_qtu = np.full_like(beta_qt, t_scale / (dyn_power_global + float(variance) / t))
+    return {
+        "beta_qt": beta_qt,
+        "beta_qtu": beta_qtu,
+        "t": t,
+    }
+
 
 def _pool_np(arr: np.ndarray) -> np.ndarray:
     """Deterministic cyclic Gaussian spatial pooling matching 3H (sigma = 1.25 px)."""
@@ -345,7 +374,7 @@ def run_fista_trajectory(
                 / max(float(torch.linalg.vector_norm(x_prev).item()), 1e-12)
             )
             # Compute diagnostic data-normal residual WITHOUT mutating operator counters
-            res_vec = super(CountedMultiCoilOperator, op).normal(x) - Ahy
+            res_vec = op.normal_uncounted(x) - Ahy
             data_normal_res = float(torch.linalg.vector_norm(res_vec).item()) / ahy_norm
             images[arm] = x.detach().cpu().numpy().astype(np.complex64)
             costs[arm] = {
@@ -384,7 +413,7 @@ def run_pcg_arms(
 
     t_setup0 = time.perf_counter()
     normal_fn = h._cartesian_normal(op)
-    uses_gram = normal_fn is not op.normal
+    uses_gram = normal_fn != op.normal
     rhs = h._tfft(op.adjoint(y))
     z0 = h._tfft(x0)
     data_diag = s_t.abs().square().sum(0)[..., None] * m.float().mean()
@@ -394,14 +423,19 @@ def run_pcg_arms(
     # Build priors independently and time each arm's own prior construction
     prior_specs: dict[str, tuple[tuple[torch.Tensor, list[torch.Tensor]], float]] = {}
 
+    t_qt = time.perf_counter()
+    comp_qt = build_temporal_only_components(pilot, variance)
+    dt_comp_qt = time.perf_counter() - t_qt
+    for arm in ("QT_u", "QT"):
+        t_c = time.perf_counter()
+        prec = components_to_spectral_precision(comp_qt, arm)
+        dt_c = time.perf_counter() - t_c
+        prior_specs[arm] = (prec, dt_comp_qt + dt_c)
+
     t_p = time.perf_counter()
     comp_u = build_image_space_components(pilot, smaps, variance, use_transport=True)
-    dt_comp_u = time.perf_counter() - t_p
-    for arm in ("QT_u", "QT", "D"):
-        t_c = time.perf_counter()
-        prec = components_to_spectral_precision(comp_u, arm)
-        dt_c = time.perf_counter() - t_c
-        prior_specs[arm] = (prec, dt_comp_u + dt_c)
+    prec_d = components_to_spectral_precision(comp_u, "D")
+    prior_specs["D"] = (prec_d, time.perf_counter() - t_p)
 
     t_p1 = time.perf_counter()
     comp_u1 = build_image_space_components(pilot, smaps, variance, use_transport=False)

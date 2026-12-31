@@ -1,0 +1,40 @@
+{
+  "source": "https://ocmr.s3.amazonaws.com/ocmr_data_attributes.csv",
+  "audit_date_utc": "2026-12-31",
+  "selection_criteria": {
+    "smp": "fs",
+    "ech": "sym",
+    "viw": "sax",
+    "fov": "noa",
+    "excluded_prior_results_count": 46,
+    "excluded_from_17_sax_due_to_prior_use": [
+      {
+        "file": "fs_0038_3T.h5",
+        "reason": "Used in Phase 3H DEV and Phase 3E-3G results"
+      },
+      {
+        "file": "fs_0055_1_5T.h5",
+        "reason": "Used in Phase 2 addons (results/phase2_ocmr_addons/phase2_addons.json)"
+      }
+    ]
+  },
+  "independence_warning": "ocmr_data_attributes.csv does not provide participant IDs (only vol/pat). These 15 files are strictly 15 records, not proven 15 independent participants. All A3 inference is reported at the record level.",
+  "slice_policy": "For multi-slice stacks (sli=stk), evaluate exactly one mid-ventricular slice (slice_idx = D // 2) per record so slices are never pooled as independent observations.",
+  "records": [
+    {"file": "fs_0012_3T.h5", "scn": "30pris", "field_t": 3.0, "sli": "stk", "slices": 11, "sub": "vol", "url": "https://ocmr.s3.amazonaws.com/data/fs_0012_3T.h5"},
+    {"file": "fs_0025_3T.h5", "scn": "30pris", "field_t": 3.0, "sli": "ind", "slices": 1, "sub": "vol", "url": "https://ocmr.s3.amazonaws.com/data/fs_0025_3T.h5"},
+    {"file": "fs_0026_3T.h5", "scn": "30pris", "field_t": 3.0, "sli": "ind", "slices": 1, "sub": "vol", "url": "https://ocmr.s3.amazonaws.com/data/fs_0026_3T.h5"},
+    {"file": "fs_0027_3T.h5", "scn": "30pris", "field_t": 3.0, "sli": "ind", "slices": 1, "sub": "vol", "url": "https://ocmr.s3.amazonaws.com/data/fs_0027_3T.h5"},
+    {"file": "fs_0028_3T.h5", "scn": "30pris", "field_t": 3.0, "sli": "ind", "slices": 1, "sub": "vol", "url": "https://ocmr.s3.amazonaws.com/data/fs_0028_3T.h5"},
+    {"file": "fs_0045_3T.h5", "scn": "30pris", "field_t": 3.0, "sli": "stk", "slices": 10, "sub": "vol", "url": "https://ocmr.s3.amazonaws.com/data/fs_0045_3T.h5"},
+    {"file": "fs_0053_1_5T.h5", "scn": "15sola", "field_t": 1.5, "sli": "stk", "slices": 10, "sub": "vol", "url": "https://ocmr.s3.amazonaws.com/data/fs_0053_1_5T.h5"},
+    {"file": "fs_0057_1_5T.h5", "scn": "15sola", "field_t": 1.5, "sli": "stk", "slices": 12, "sub": "vol", "url": "https://ocmr.s3.amazonaws.com/data/fs_0057_1_5T.h5"},
+    {"file": "fs_0060_1_5T.h5", "scn": "15sola", "field_t": 1.5, "sli": "stk", "slices": 12, "sub": "vol", "url": "https://ocmr.s3.amazonaws.com/data/fs_0060_1_5T.h5"},
+    {"file": "fs_0068_1_5T.h5", "scn": "15sola", "field_t": 1.5, "sli": "stk", "slices": 14, "sub": "vol", "url": "https://ocmr.s3.amazonaws.com/data/fs_0068_1_5T.h5"},
+    {"file": "fs_0069_1_5T.h5", "scn": "15sola", "field_t": 1.5, "sli": "stk", "slices": 12, "sub": "vol", "url": "https://ocmr.s3.amazonaws.com/data/fs_0069_1_5T.h5"},
+    {"file": "fs_0074_1_5T.h5", "scn": "15sola", "field_t": 1.5, "sli": "stk", "slices": 12, "sub": "vol", "url": "https://ocmr.s3.amazonaws.com/data/fs_0074_1_5T.h5"},
+    {"file": "fs_0095_1_5T.h5", "scn": "15sola", "field_t": 1.5, "sli": "stk", "slices": 6, "sub": "vol", "url": "https://ocmr.s3.amazonaws.com/data/fs_0095_1_5T.h5"},
+    {"file": "fs_0146_0_55T.h5", "scn": "0_55freemax", "field_t": 0.55, "sli": "ind", "slices": 1, "sub": "vol", "url": "https://ocmr.s3.amazonaws.com/data/fs_0146_0_55T.h5"},
+    {"file": "fs_0150_0_55T.h5", "scn": "0_55freemax", "field_t": 0.55, "sli": "ind", "slices": 1, "sub": "vol", "url": "https://ocmr.s3.amazonaws.com/data/fs_0150_0_55T.h5"}
+  ]
+}
