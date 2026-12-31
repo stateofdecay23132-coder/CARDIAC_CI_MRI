@@ -99,3 +99,9 @@ def test_zero_leakage_spatial_only_ignores_corrupted_hidden_slices():
     p_b, _, _ = p4c1.run_6_methods_spatial_only(vol_b, (1.5, 1.5, 10.0), z_obs, svf_steps=(4, 4))
     for m in p4c1.METHODS_4C1:
         np.testing.assert_array_equal(p_a[m], p_b[m])
+
+
+def test_phase4c1_saved_report_matches_json_offline():
+    from docs.research import check_phase4c1
+
+    check_phase4c1.audit()

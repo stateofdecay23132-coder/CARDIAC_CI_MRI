@@ -80,10 +80,26 @@
 2. Насколько методологически чиста оценка волюметрии через перенос экспертных масок наблюдаемых срезов (и почему `cubic_bspline_z_mag` дал `Abs EF = 1,17` против `2,22` п.п. за счёт компенсации ошибок EDV/ESV при провале Myo Dice на `−8,23` п.п.)?
 3. Имеет ли смысл продолжать Phase 4C (добавить breath-hold alignment перед \(C^2\)-сплайном + `SVF_STEPS = 8` и прогнать сквозную связку `3H → 4C` на реальных многосрезовых raw OCMR `fs_0012_3T.h5` и др.) или лучше закрыть линию 4C / вернуться к B1?
 
-Сверка всех таблиц `A0–A2c–4C` локально без сканов:
+Сверка всех таблиц `A0–A2c–4C–4C.1` локально без сканов:
 
 ```bash
 python docs/research/check_pilots.py
 python docs/research/check_dcac_budget.py
 python docs/research/check_phase4c.py
+python docs/research/check_phase4c1.py
 ```
+
+---
+
+## 6. Обновление после холодного аудита `1383aca` (R20–R21: Phase 4C.1 -> HARD STOP)
+
+После твоего аудита `1383aca` принят двух-агентный пайплайн ([RESEARCH_PIPELINE_RU.md](../RESEARCH_PIPELINE_RU.md) rev 2.0) и выполнен честный пересчёт волюметрии Phase 4C.1:
+
+- **Протокол до кода (`062f9f8`):** [PHASE4C1_PROTOCOL_RU.md](PHASE4C1_PROTOCOL_RU.md).
+- **Код и тесты до прогона (`226b4bb`):** [spline_diffeo4d.py](../../src/inr4d/recon/spline_diffeo4d.py), [run_phase4c1_honest_volumetry.py](../../scripts/run_phase4c1_honest_volumetry.py), [test_phase4c1_honest.py](../../tests/test_phase4c1_honest.py).
+- **Итог (`D-032`):** [PHASE4C1_RESULTS_RU.md](PHASE4C1_RESULTS_RU.md), [phase4c1_phantom.json](phase4c1_phantom.json), [phase4c1_acdc10.json](phase4c1_acdc10.json).
+  - Уровень 1 (чистый фантом, GT self-check `0,0000` мЛ): `passes_tier1 = True` (`−76,2%` EDV, `−93,1%` EF vs `svf_static`, `min_cell_det_j = +0,168`).
+  - Уровень 2 (10 реальных ACDC, строгий `spatial_only` + 2D SDF + `bilinear_cell_jacobian_mm`): **`passes_tier2 = False` -> HARD STOP на масштабирование Phase 4C на сырой OCMR (`fs_0012_3T.h5`).**
+  - Ключевые факты: (1) `min_cell_det_j` выявил инверсию ячеек у `svf_harmonic_cubic` на `7/10` пациентах (`−5,103`) при положительном центрально-разностном `min_det_j = +0,006`; (2) после замены one-hot `argmax` на 2D SDF классический `cubic_sdf_z` (`0,7` с) обошёл `svf_harmonic_cubic` (`83,9` с) по `Mean Dice` (`0,8361` vs `0,8126`, CI `[−0,0460; −0,0037]`), `LV Dice` (`0,9170` vs `0,9051`), `ESV` (`1,75` vs `2,45` мЛ) и `EF` (`1,19` vs `1,40` п.п.); (3) выигрыш SVF сохранился только по PSNR/SSIM/HFEN интенсивности (`+0,58..+1,04` дБ).
+
+**Что проверить второму агенту при холодном аудите R21:** корректность `bilinear_cell_jacobian_mm` и `masks_to_sdf_2d_stack`, воспроизводимость `check_phase4c1.py`, отсутствие изменений в замороженных `harmonic_sense.py`, `metamorphosis4d.py`, `src/inr4d/data/*`, `results/`.
