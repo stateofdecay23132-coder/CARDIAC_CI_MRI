@@ -1,11 +1,13 @@
-"""Phase 4C. Phase-resolved C^2 cubic diffeomorphic spline and periodic 4D-INR for cardiac cine MRI.
+"""Phase 4C / 4C.1. Phase-resolved harmonic SVF, natural cubic-z velocity spline, and 4D-INR.
 
 Zero-training (patient-specific) continuous 4D volume synthesis along physical coordinates (mm, tau):
   * Phase-resolved harmonic stationary velocity fields v_k(x, y, tau) with exact temporal
     periodicity and Sobolev + harmonic RKHS regularization;
-  * Global C^2 natural cubic Hermite diffeomorphic spline in physical z (mm) mapped through
-    scaling-and-squaring exponential maps (det J > 0, exact reversal symmetry, zero-error
-    recovery of quadratic/cubic 3D chamber curvature);
+  * Natural cubic spline interpolation of pairwise velocity-field increments in physical z (mm)
+    mapped through scaling-and-squaring exponential maps (with exact bilinear cell-Jacobian
+    regularity verification and exact reversal symmetry);
+  * Symmetric 2D Signed Distance Field (SDF) mask transport/interpolation (class-permutation
+    invariant, eliminating one-hot argmax tie-breaking bias);
   * Periodic 4D-INR (SIREN) baseline fit strictly on observed (z_obs, t_obs) voxels.
 
 All frozen Phase 3H and Phase 4A.3 modules remain untouched.
@@ -17,6 +19,7 @@ import math
 import time
 
 import numpy as np
+from scipy.ndimage import distance_transform_edt
 import torch
 import torch.nn.functional as F
 
@@ -101,6 +104,43 @@ def integrate_svf_batched_mm(
     return u
 
 
+def bilinear_cell_jacobian_mm(
+    disp_mm: torch.Tensor,
+    spacing_xy: tuple[float, float],
+) -> tuple[float, float]:
+    """Exact minimum Jacobian determinant and folding fraction over all 1x1 bilinear grid cells.
+
+    For a 2D bilinear warp on cell [0, sy] x [0, sx], det J(u, v) is strictly bilinear in
+    (u, v) in [0, 1]^2, so its continuous minimum over the cell is attained at one of the
+    four cell corners (u, v) in {(0, 0), (1, 0), (0, 1), (1, 1)}.
+    """
+    if disp_mm.ndim != 3 or disp_mm.shape[0] != 2:
+        raise ValueError(f"Expected [2, H, W] displacement field, got {tuple(disp_mm.shape)}")
+    sx, sy = float(spacing_xy[0]), float(spacing_xy[1])
+    dy = disp_mm[0]  # [H, W]
+    dx = disp_mm[1]  # [H, W]
+
+    dy_y0 = 1.0 + (dy[1:, :-1] - dy[:-1, :-1]) / sy
+    dy_y1 = 1.0 + (dy[1:, 1:] - dy[:-1, 1:]) / sy
+    dx_y0 = (dx[1:, :-1] - dx[:-1, :-1]) / sy
+    dx_y1 = (dx[1:, 1:] - dx[:-1, 1:]) / sy
+
+    dy_x0 = (dy[:-1, 1:] - dy[:-1, :-1]) / sx
+    dy_x1 = (dy[1:, 1:] - dy[1:, :-1]) / sx
+    dx_x0 = 1.0 + (dx[:-1, 1:] - dx[:-1, :-1]) / sx
+    dx_x1 = 1.0 + (dx[1:, 1:] - dx[1:, :-1]) / sx
+
+    j00 = dy_y0 * dx_x0 - dy_x0 * dx_y0
+    j10 = dy_y0 * dx_x1 - dy_x1 * dx_y0
+    j01 = dy_y1 * dx_x0 - dy_x0 * dx_y1
+    j11 = dy_y1 * dx_x1 - dy_x1 * dx_y1
+
+    cell_min = torch.minimum(torch.minimum(j00, j10), torch.minimum(j01, j11))
+    min_cell_det_j = float(cell_min.min().item())
+    cell_folding_frac = float((cell_min <= 0.0).float().mean().item())
+    return min_cell_det_j, cell_folding_frac
+
+
 def _strain_reg_mode(
     v_mm: torch.Tensor,
     spacing_xy: tuple[float, float],
@@ -163,6 +203,7 @@ def fit_pair_harmonic_svf(
     rkhs_sigma_mm: float = DEFAULT_RKHS_SIGMA_MM,
     scales: tuple[int, ...] = (2, 1),
     steps: tuple[int, ...] = (30, 30),
+    n_steps: int = SVF_STEPS,
     lr: float = 0.4,
     device: str | torch.device = "cpu",
 ) -> dict:
@@ -223,8 +264,8 @@ def fit_pair_harmonic_svf(
             opt.zero_grad(set_to_none=True)
             v_modes = gaussian_smooth_2d_mm(w_param, rkhs_sigma_mm, sp_s)  # [M, 2, Hs, Ws]
             v_t = torch.einsum("tm,mchw->tchw", basis, v_modes)  # [T, 2, Hs, Ws]
-            u_neg = integrate_svf_batched_mm(v_t, -0.5, sp_s)
-            u_pos = integrate_svf_batched_mm(v_t, 0.5, sp_s)
+            u_neg = integrate_svf_batched_mm(v_t, -0.5, sp_s, n_steps=n_steps)
+            u_pos = integrate_svf_batched_mm(v_t, 0.5, sp_s, n_steps=n_steps)
             w0 = warp_batched_mm(y0_s, u_neg, sp_s)
             w1 = warp_batched_mm(y1_s, u_pos, sp_s)
             data_loss = 0.5 * (w1 - w0).square().mean()
@@ -240,12 +281,13 @@ def fit_pair_harmonic_svf(
     with torch.no_grad():
         v_modes_final = gaussian_smooth_2d_mm(w_param.detach(), rkhs_sigma_mm, (sx_full, sy_full))
         v_t = torch.einsum("tm,mchw->tchw", basis, v_modes_final)
-        u_neg = integrate_svf_batched_mm(v_t, -0.5, (sx_full, sy_full))
-        u_pos = integrate_svf_batched_mm(v_t, 0.5, (sx_full, sy_full))
+        u_neg = integrate_svf_batched_mm(v_t, -0.5, (sx_full, sy_full), n_steps=n_steps)
+        u_pos = integrate_svf_batched_mm(v_t, 0.5, (sx_full, sy_full), n_steps=n_steps)
 
         min_det = float("inf")
         fold_sum = 0.0
-        ice_sum = 0.0
+        min_cell_det = float("inf")
+        cell_fold_sum = 0.0
         for t_idx in range(T):
             d_neg = jacobian_det_mm(u_neg[t_idx], (sx_full, sy_full))
             d_pos = jacobian_det_mm(u_pos[t_idx], (sx_full, sy_full))
@@ -254,6 +296,10 @@ def fit_pair_harmonic_svf(
                 float((d_neg <= 0).float().mean().item())
                 + float((d_pos <= 0).float().mean().item())
             )
+            cmin_neg, cfold_neg = bilinear_cell_jacobian_mm(u_neg[t_idx], (sx_full, sy_full))
+            cmin_pos, cfold_pos = bilinear_cell_jacobian_mm(u_pos[t_idx], (sx_full, sy_full))
+            min_cell_det = min(min_cell_det, cmin_neg, cmin_pos)
+            cell_fold_sum += 0.5 * (cfold_neg + cfold_pos)
         comp_fwd = compose_disp_batched_mm(u_pos, u_neg, (sx_full, sy_full))
         comp_bwd = compose_disp_batched_mm(u_neg, u_pos, (sx_full, sy_full))
         ice_fwd = torch.sqrt(comp_fwd[:, 0] ** 2 + comp_fwd[:, 1] ** 2)
@@ -263,11 +309,14 @@ def fit_pair_harmonic_svf(
     return {
         "v_modes": v_modes_final.detach(),  # [M, 2, H, W]
         "n_harmonics": int(n_harmonics),
+        "n_steps": int(n_steps),
         "spacing_xy": (sx_full, sy_full),
         "dz_mm": float(dz_mm),
         "diagnostics": {
             "min_det_j": float(min_det),
             "folding_frac": float(fold_sum / max(T, 1)),
+            "min_cell_det_j": float(min_cell_det),
+            "cell_folding_frac": float(cell_fold_sum / max(T, 1)),
             "inv_cons_mean_mm": ice_mean,
         },
     }
@@ -369,10 +418,11 @@ def fit_stack_spline_4d(
     rkhs_sigma_mm: float = DEFAULT_RKHS_SIGMA_MM,
     scales: tuple[int, ...] = (2, 1),
     steps: tuple[int, ...] = (30, 30),
+    n_steps: int = SVF_STEPS,
     lr: float = 0.4,
     device: str | torch.device = "cpu",
 ) -> dict:
-    """Fit a full 4D phase-resolved (and optionally C^2 cubic-z) diffeomorphic stack model."""
+    """Fit a full 4D phase-resolved (and optionally natural cubic-z) diffeomorphic stack model."""
     t0 = time.perf_counter()
     vol = np.asarray(vol_obs, dtype=np.float32)
     z_o = np.asarray(z_obs_mm, dtype=np.float64).reshape(-1)
@@ -398,6 +448,7 @@ def fit_stack_spline_4d(
             rkhs_sigma_mm=rkhs_sigma_mm,
             scales=scales,
             steps=steps,
+            n_steps=n_steps,
             lr=lr,
             device=device,
         )
@@ -413,11 +464,14 @@ def fit_stack_spline_4d(
         "z_obs_mm": z_o,
         "spacing_xy": (float(spacing_xy[0]), float(spacing_xy[1])),
         "n_harmonics": int(n_harmonics),
+        "n_steps": int(n_steps),
         "use_cubic_z": bool(use_cubic_z),
         "fit_seconds": float(time.perf_counter() - t0),
         "diagnostics": {
             "min_det_j": float(min(d["min_det_j"] for d in diags)),
             "max_folding_frac": float(max(d["folding_frac"] for d in diags)),
+            "min_cell_det_j": float(min(d["min_cell_det_j"] for d in diags)),
+            "max_cell_folding_frac": float(max(d["cell_folding_frac"] for d in diags)),
             "mean_inv_cons_mean_mm": float(np.mean([d["inv_cons_mean_mm"] for d in diags])),
         },
     }
@@ -451,10 +505,13 @@ def synthesize_stack_spline_4d(
     v_stack = model["v_stack"]
     tangents = model["tangents"]
     use_cubic_z = bool(model["use_cubic_z"])
+    n_steps = int(model.get("n_steps", SVF_STEPS))
 
     out = np.empty((H, W, z_q.size, T_q), dtype=np.float32)
     min_det_synth = float("inf")
     fold_synth = 0.0
+    min_cell_det_synth = float("inf")
+    cell_fold_synth = 0.0
     n_interior = 0
 
     for qi, z_val in enumerate(z_q):
@@ -484,8 +541,8 @@ def synthesize_stack_spline_4d(
             m_lo = m_hi = v_k
 
         d0, d1 = cubic_hermite_displacements(v_k, m_lo, m_hi, hk, alpha, use_cubic_z=use_cubic_z)
-        u0 = integrate_svf_batched_mm(-d0, 1.0, spacing_xy)
-        u1 = integrate_svf_batched_mm(-d1, 1.0, spacing_xy)
+        u0 = integrate_svf_batched_mm(-d0, 1.0, spacing_xy, n_steps=n_steps)
+        u1 = integrate_svf_batched_mm(-d1, 1.0, spacing_xy, n_steps=n_steps)
 
         x_lo = torch.as_tensor(vol[:, :, lo, :], dtype=torch.float32, device=dev).permute(2, 0, 1).unsqueeze(1)
         x_hi = torch.as_tensor(vol[:, :, hi, :], dtype=torch.float32, device=dev).permute(2, 0, 1).unsqueeze(1)
@@ -494,7 +551,7 @@ def synthesize_stack_spline_4d(
         syn = ((1.0 - alpha) * w0 + alpha * w1).squeeze(1).permute(1, 2, 0)
         out[:, :, qi, :] = syn.cpu().numpy()
 
-        # Check synthesized Jacobian regularity on interior slices
+        # Check synthesized Jacobian regularity (central-diff and exact bilinear cell-Jacobian)
         for t_idx in range(T_q):
             det0 = jacobian_det_mm(u0[t_idx], spacing_xy)
             det1 = jacobian_det_mm(u1[t_idx], spacing_xy)
@@ -503,15 +560,23 @@ def synthesize_stack_spline_4d(
                 float((det0 <= 0).float().mean().item())
                 + float((det1 <= 0).float().mean().item())
             )
+            cmin0, cfold0 = bilinear_cell_jacobian_mm(u0[t_idx], spacing_xy)
+            cmin1, cfold1 = bilinear_cell_jacobian_mm(u1[t_idx], spacing_xy)
+            min_cell_det_synth = min(min_cell_det_synth, cmin0, cmin1)
+            cell_fold_synth += 0.5 * (cfold0 + cfold1)
             n_interior += 1
 
     diag = dict(model["diagnostics"])
     if n_interior > 0:
         diag["synth_min_det_j"] = float(min_det_synth)
         diag["synth_folding_frac"] = float(fold_synth / n_interior)
+        diag["synth_min_cell_det_j"] = float(min_cell_det_synth)
+        diag["synth_cell_folding_frac"] = float(cell_fold_synth / n_interior)
     else:
         diag["synth_min_det_j"] = diag["min_det_j"]
         diag["synth_folding_frac"] = diag["max_folding_frac"]
+        diag["synth_min_cell_det_j"] = diag.get("min_cell_det_j", diag["min_det_j"])
+        diag["synth_cell_folding_frac"] = diag.get("max_cell_folding_frac", diag["max_folding_frac"])
     diag["synth_seconds"] = float(time.perf_counter() - t0)
     diag["total_seconds"] = float(model["fit_seconds"] + diag["synth_seconds"])
     return out, diag
@@ -538,6 +603,7 @@ def transport_onehot_masks_3d(
     v_stack = model["v_stack"]
     tangents = model["tangents"]
     use_cubic_z = bool(model["use_cubic_z"])
+    n_steps = int(model.get("n_steps", SVF_STEPS))
 
     out = np.empty((C_cls, H, W, z_q.size), dtype=np.float32)
     for qi, z_val in enumerate(z_q):
@@ -566,8 +632,8 @@ def transport_onehot_masks_3d(
             m_lo = m_hi = v_k
 
         d0, d1 = cubic_hermite_displacements(v_k, m_lo, m_hi, hk, alpha, use_cubic_z=use_cubic_z)
-        u0 = integrate_svf_batched_mm(-d0, 1.0, spacing_xy)
-        u1 = integrate_svf_batched_mm(-d1, 1.0, spacing_xy)
+        u0 = integrate_svf_batched_mm(-d0, 1.0, spacing_xy, n_steps=n_steps)
+        u1 = integrate_svf_batched_mm(-d1, 1.0, spacing_xy, n_steps=n_steps)
 
         p_lo = torch.as_tensor(probs[:, :, :, lo], dtype=torch.float32, device=dev).unsqueeze(0)  # [1, C, H, W]
         p_hi = torch.as_tensor(probs[:, :, :, hi], dtype=torch.float32, device=dev).unsqueeze(0)
@@ -594,6 +660,65 @@ def interpolate_onehot_masks_baseline(
     else:
         raise ValueError(f"Unknown mask interpolation mode: {mode}")
     return np.transpose(syn, (3, 0, 1, 2))
+
+
+def masks_to_sdf_2d_stack(
+    masks_3d: np.ndarray,
+    spacing_xy: tuple[float, float],
+    n_classes: int = 4,
+    empty_dist_mm: float = 20.0,
+) -> np.ndarray:
+    """Convert integer label stack [H, W, D] to class-symmetric 2D Signed Distance Fields [C, H, W, D].
+
+    For each slice and class c: SDF = d_out - d_in (in mm; negative inside class c, positive outside).
+    Guarantees bit-exact identity argmin_c SDF == masks_3d on observed slices and exact invariance
+    to any permutation of class indices 0..n_classes-1.
+    """
+    m = np.asarray(masks_3d, dtype=np.int32)
+    if m.ndim != 3:
+        raise ValueError(f"Expected 3D mask stack [H, W, D], got {m.shape}")
+    H, W, D = m.shape
+    sx, sy = float(spacing_xy[0]), float(spacing_xy[1])
+    sdf = np.empty((int(n_classes), H, W, D), dtype=np.float32)
+    for d in range(D):
+        sl = m[:, :, d]
+        for c in range(int(n_classes)):
+            fg = sl == c
+            if not np.any(fg):
+                sdf[c, :, :, d] = float(empty_dist_mm)
+            elif np.all(fg):
+                sdf[c, :, :, d] = -float(empty_dist_mm)
+            else:
+                d_out = distance_transform_edt(~fg, sampling=(sy, sx))
+                d_in = distance_transform_edt(fg, sampling=(sy, sx))
+                sdf[c, :, :, d] = (d_out - d_in).astype(np.float32)
+    return sdf
+
+
+def sdf_to_masks_3d(sdf: np.ndarray) -> np.ndarray:
+    """Decode class-symmetric SDF stack [C, H, W, D] to integer labels [H, W, D] via argmin."""
+    return np.argmin(np.asarray(sdf, dtype=np.float32), axis=0).astype(np.int32)
+
+
+@torch.no_grad()
+def transport_sdf_masks_3d(
+    model: dict,
+    sdf_obs: np.ndarray,
+    z_query_mm: np.ndarray,
+    tau_frame: float,
+) -> np.ndarray:
+    """Transport observed-slice 2D SDF stacks [C, H, W, D_obs] via the fitted 4D diffeomorphism."""
+    return transport_onehot_masks_3d(model, sdf_obs, z_query_mm, tau_frame)
+
+
+def interpolate_sdf_masks_baseline(
+    sdf_obs: np.ndarray,
+    z_obs_mm: np.ndarray,
+    z_query_mm: np.ndarray,
+    mode: str = "linear",
+) -> np.ndarray:
+    """Shape-based (Raya-Udupa) linear or cubic B-spline interpolation of 2D SDF stacks along z."""
+    return interpolate_onehot_masks_baseline(sdf_obs, z_obs_mm, z_query_mm, mode=mode)
 
 
 # ---------------------------------------------------------------------------
