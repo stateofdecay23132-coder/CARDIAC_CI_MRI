@@ -24,7 +24,7 @@ from scipy.ndimage import binary_erosion
 from scipy.stats import spearmanr
 import torch
 
-from inr4d.data.ocmr import load_ocmr_h5
+from inr4d.data.ocmr import OCMRSlice, load_ocmr_h5
 from inr4d.recon import harmonic_sense as h
 from inr4d.recon.multicoil import make_vista_kt_mask
 from scripts import audit_harmonic_dcac_budget as a2c
@@ -509,6 +509,31 @@ def evaluate_record(
         )
 
     sl = load_ocmr_h5(str(h5_path), slice_idx=int(slice_idx))
+    return evaluate_loaded_slice(
+        sl, h5_path.name, digest_binary_file(h5_path), accel, device,
+        slice_idx=slice_idx, nn_model=nn_model, pm_model=pm_model,
+        include_synergy=include_synergy, include_clinical=include_clinical,
+        allow_fallback_mask=allow_fallback_mask,
+    )
+
+
+def evaluate_loaded_slice(
+    sl: OCMRSlice,
+    filename: str,
+    h5_sha256: str,
+    accel: int,
+    device: torch.device,
+    *,
+    slice_idx: int,
+    nn_model,
+    pm_model,
+    include_synergy: bool,
+    include_clinical: bool,
+    allow_fallback_mask: bool = False,
+) -> dict:
+    """AI-assisted: share the original R23 evaluator with the verified CPU slice cache."""
+    if nn_model is None and not allow_fallback_mask:
+        raise ValueError("A3 requires an nnU-Net reference mask")
     has_noise_prescan = bool(sl.noise_samples is not None and sl.noise_samples.size > 0)
     ky_support_frac = compute_ky_support_frac(sl.kspace)
 
@@ -517,7 +542,7 @@ def evaluate_record(
         k_obs, w_obs, smaps_obs, var_obs = bench.measure(sl.kspace, sl.noise_samples, mask, device)
     except ValueError as exc:
         return {
-            "file": h5_path.name,
+            "file": filename,
             "excluded": True,
             "has_noise_prescan": has_noise_prescan,
             "ky_support_frac": ky_support_frac,
@@ -604,12 +629,12 @@ def evaluate_record(
     )
 
     return {
-        "file": h5_path.name,
+        "file": filename,
         "slice_idx": int(slice_idx),
         "excluded": False,
         "has_noise_prescan": has_noise_prescan,
         "ky_support_frac": ky_support_frac,
-        "h5_sha256": digest_binary_file(h5_path),
+        "h5_sha256": h5_sha256,
         "mask_sha256": bench.digest(mask),
         "shape": [int(v) for v in sl.kspace.shape],
         "accel": int(accel),
