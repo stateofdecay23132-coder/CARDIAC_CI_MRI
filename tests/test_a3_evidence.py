@@ -84,3 +84,29 @@ def test_replay_archive_subset_and_check_continuation(tmp_path):
     result["records"][ev.R12][next(iter(todo))]["mask_sha256"] = "0" * 64
     with pytest.raises(ValueError, match="Unexpected sampling geometry"):
         check.check_continuation(result, seed, cohort)
+
+
+def test_error_decomposition_uses_one_denominator_per_record():
+    import numpy as np
+
+    def row(d, h):
+        return {
+            "mechanistic": {
+                f"per_harmonic_myo_mse_{arm}": dict(zip(ev.BANDS, energy, strict=True))
+                for arm, energy in [("H", h), ("D", d)]
+            }
+        }
+
+    # The first record loses on DC but gains on both AC bands. The two records have
+    # different total D energies, so taking a ratio of pooled errors would be wrong.
+    g = [row((1, 3, 6, 10), (2, 2, 4, 8)), row((10, 40, 50, 100), (10, 50, 40, 100))]
+    values = ev.error_contributions(g)
+    np.testing.assert_allclose(values, [[-10, 10, 20, 20], [0, -10, 10, 0]])
+    assert values[:, -1].mean() == 10
+    g[0]["mechanistic"]["per_harmonic_myo_mse_D"]["total"] = 11
+    with pytest.raises(ValueError, match="Non-additive"):
+        ev.error_contributions(g)
+    r8 = run.seed_data()[0]["records"][ev.R8]
+    real = ev.error_contributions(ev.rows(r8))
+    np.testing.assert_allclose(real.mean(axis=0), [0.137, 8.189, 7.333, 15.659], atol=0.001)
+    assert np.all(real[:, 1:] > 0) and (real[:, 0] < 0).sum() == 4

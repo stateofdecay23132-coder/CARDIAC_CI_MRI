@@ -178,3 +178,28 @@ def same_records(records, stratum="pooled"):
         "change": paired(second - first),
         "HD12": paired(diff(v, "D", SENSE)),
     }
+
+
+BANDS = ("dc", "low_k1_3", "high_k4plus", "total")
+
+
+def error_contributions(group):
+    """Additive percentage points relative to D's total complex error, per record."""
+
+    def energies(arm):
+        return np.array(
+            [
+                [r["mechanistic"][f"per_harmonic_myo_mse_{arm}"][band] for band in BANDS]
+                for r in group
+            ],
+            dtype=float,
+        )
+
+    d, h = energies("D"), energies("H")
+    check(np.all(d[:, -1] > 0), "Zero D error")
+    contributions = 100 * (d - h) / d[:, -1:]
+    check(
+        np.allclose(contributions[:, :3].sum(axis=1), contributions[:, -1], atol=1e-8, rtol=0),
+        "Non-additive band contributions",
+    )
+    return contributions

@@ -94,6 +94,20 @@ def roi_rows(r8):
     return out
 
 
+def band_rows(records):
+    out = []
+    for label in ("prescan", "fallback", "pooled"):
+        group = ev.rows(records, label)
+        values = ev.error_contributions(group)
+        total = ev.paired(values[:, -1])
+        terms = " | ".join(fmt(x, "+.2f") for x in values.mean(axis=0))
+        out.append(
+            f"| {label} | {len(group)} | {terms} | {fmt(total['median'], '+.2f')} | "
+            f"[{fmt(total['ci95'][0], '+.2f')}, {fmt(total['ci95'][1], '+.2f')}] |"
+        )
+    return out
+
+
 def build_tables(data: dict, cohort: dict) -> dict[str, list[str]]:
     r8 = data["records"]["R8x_vista"]
     s8 = ev.summarize(r8, 8)
@@ -193,6 +207,7 @@ def build_tables(data: dict, cohort: dict) -> dict[str, list[str]]:
         "records": rec_rows,
         "all_roi": roi_rows(r8),
         "shifts": shift_rows(data["records"]),
+        "bands": band_rows(r8),
     }
 
 
