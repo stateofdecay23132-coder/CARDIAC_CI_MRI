@@ -353,3 +353,9 @@ The [final analysis](research/A3_OCMR_12X_RESULTS_RU.md) uses the same 12 record
 2027-01-01 | AI-assisted mathematical analysis and methods draft, R29
 
 For the same active edges and fixed pilot, the spatial AC trace difference H minus D equals twice the Jensen term divided by the variance. The pilot energy difference D minus H also includes the signed pooling residual. A positive pilot gap therefore implies an indefinite H minus D matrix in the exact model. We verify the trace formula with actual tiny graph operators, including a positive real 2×2×4 example with eigenvalues of both signs. [Proof and limits](research/A3_AC_PENALTY.md) and [draft methods](research/A4_METHODS_DRAFT.md) record the assumptions. Real A3 records contain pilot energy ratios. They do not contain both matrices, and no per-scan eigenvalues or convergence guarantees are inferred. This post hoc result leaves D-038 and all reconstruction settings unchanged.
+
+## D-040. Keep three global penalty multipliers as an oracle diagnostic
+
+R30 | AI-assisted | 2027-01-01
+
+The [screen](research/ORACLE_BALANCE_RU.md) was specified in e578c22. Both gains over the better control lie in the undecided interval. On 0009 the selected point worsened held-out k-space prediction and dynamic complex PSNR. Keep H and the A3 conclusions frozen. Do not transfer oracle parameters, interpret this finite search as a global bound, or use its reference-selected predictions as independent validation. No FAC was measured for these new images.
