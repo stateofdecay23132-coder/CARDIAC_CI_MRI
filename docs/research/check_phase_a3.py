@@ -8,6 +8,8 @@ import json
 import math
 from pathlib import Path
 
+import numpy as np
+
 HERE = Path(__file__).resolve().parent
 PROTO = HERE / "A3_OCMR_HELD_OUT_PROTOCOL_RU.md"
 COHORT = HERE / "a3_ocmr_cohort.json"
@@ -36,6 +38,15 @@ def fmt(x: float, spec: str) -> str:
 
 def _mean(vals: list[float]) -> float:
     return sum(vals) / len(vals)
+
+
+def _boot_ci(vals: list[float], n_boot: int = 10000, seed: int = 2026) -> tuple[float, float, float, int]:
+    arr = np.asarray(vals, dtype=np.float64)
+    rng = np.random.default_rng(seed)
+    idx = rng.integers(0, arr.size, size=(n_boot, arr.size))
+    means = np.mean(arr[idx], axis=1)
+    lo, hi = np.percentile(means, [2.5, 97.5])
+    return float(np.mean(arr)), float(lo), float(hi), int(np.sum(arr > 0.0))
 
 
 def build_tables(data: dict, cohort: dict) -> dict[str, list[str]]:
@@ -95,7 +106,36 @@ def build_tables(data: dict, cohort: dict) -> dict[str, list[str]]:
             f"| {fmt(low_ratio, '.3f')} | {fmt(h_pm, '+.3f')} |"
         )
 
-    return {"arms": arms_rows, "paired": paired_rows, "records": rec_rows}
+    strata_rows = []
+    for label, sub in (
+        ("prescan (строгий)", [r for r in valid if r.get("has_noise_prescan")]),
+        ("fallback (без prescan)", [r for r in valid if not r.get("has_noise_prescan")]),
+        ("pooled (объединённый)", valid),
+    ):
+        n = len(sub)
+        hd_m, hd_lo, hd_hi, hd_w = _boot_ci(
+            [r["scores"]["H"]["myo_sense_psnr"] - r["scores"]["D"]["myo_sense_psnr"] for r in sub]
+        )
+        qt_m, qt_lo, qt_hi, qt_w = _boot_ci(
+            [r["scores"]["H"]["myo_sense_psnr"] - r["scores"]["QT"]["myo_sense_psnr"] for r in sub]
+        )
+        qt_hf = _mean([r["scores"]["H"]["myo_hfen"] - r["scores"]["QT"]["myo_hfen"] for r in sub])
+        f72_m, _, _, f72_w = _boot_ci(
+            [r["scores"]["H"]["myo_sense_psnr"] - r["scores"]["F72"]["myo_sense_psnr"] for r in sub]
+        )
+        pm_m, pm_lo, pm_hi, pm_w = _boot_ci(
+            [r["scores"]["H"]["myo_rss_psnr"] - r["scores"]["PromptMR+"]["myo_rss_psnr"] for r in sub]
+        )
+        strata_rows.append(
+            f"| {label} | {n} "
+            f"| {fmt(hd_m, '+.3f')} ({hd_w}/{n}) [{fmt(hd_lo, '+.3f')}; {fmt(hd_hi, '+.3f')}] "
+            f"| {fmt(qt_m, '+.3f')} ({qt_w}/{n}) [{fmt(qt_lo, '+.3f')}; {fmt(qt_hi, '+.3f')}] "
+            f"| {fmt(qt_hf, '+.4f')} "
+            f"| {fmt(f72_m, '+.3f')} ({f72_w}/{n}) "
+            f"| {fmt(pm_m, '+.3f')} ({pm_w}/{n}) [{fmt(pm_lo, '+.3f')}; {fmt(pm_hi, '+.3f')}] |"
+        )
+
+    return {"arms": arms_rows, "paired": paired_rows, "strata": strata_rows, "records": rec_rows}
 
 
 def audit() -> None:
