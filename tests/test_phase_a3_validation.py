@@ -193,3 +193,9 @@ def test_mid_slice_index_matches_protocol_policy():
     assert a3.mid_slice_index(6) == 3
     assert a3.mid_slice_index(11) == 5
     assert a3.mid_slice_index(12) == 6
+
+
+def test_phase_a3_saved_report_matches_json_offline():
+    from docs.research import check_phase_a3
+
+    check_phase_a3.audit()

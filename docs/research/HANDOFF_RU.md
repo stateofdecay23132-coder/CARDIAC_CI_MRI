@@ -114,3 +114,24 @@ python docs/research/check_phase4c1.py
 - **Зафиксирован Stage A3 (без запуска масштабного GPU-прогона до согласования):**
   - Полный аудит всех JSON в `results/` выявил 2 ранее использованных SAX-файла среди 17 кандидатов (`fs_0038_3T.h5` и `fs_0055_1_5T.h5`) -> в [a3_ocmr_cohort.json](a3_ocmr_cohort.json) зафиксированы **15 строго неиспользованных SAX+sym+noa записей** (0,55 Т: 2, 1,5 Т: 7, 3,0 Т: 6; анализ record-level; 1 средний срез на многосрезовый стек).
   - Зафиксирован [A3_OCMR_HELD_OUT_PROTOCOL_RU.md](A3_OCMR_HELD_OUT_PROTOCOL_RU.md) (SHA-256 `5883344d1ea46f2612922d1db7253590817a1e7f06e8afb4e5666cff3aed8965`), реализованы [run_phase_a3_ocmr_validation.py](../../scripts/run_phase_a3_ocmr_validation.py) (анатомические метрики миокарда + 6 механистических диагностик + факторная абляция `H_space_only`/`H_time_only`), [test_phase_a3_validation.py](../../tests/test_phase_a3_validation.py) и [15_colab_phase_a3_ocmr_validation.ipynb](../../notebooks/15_colab_phase_a3_ocmr_validation.ipynb).
+
+---
+
+## 8. Итоги Stage A3 (`R8x_vista`, R23 / D-034) -> `passes_a3_go = True`
+
+- **Прогон:** Colab L4 GPU на коммите `97d8522`, результаты в [a3_ocmr_results.json](a3_ocmr_results.json), офлайн-верификатор [check_phase_a3.py](check_phase_a3.py) (26 строк), отчёт [A3_OCMR_HELD_OUT_RESULTS_RU.md](A3_OCMR_HELD_OUT_RESULTS_RU.md).
+- **Основной режим `R8x_vista` (15/15 записей, `12/12` валидных по `nnU-Net`, 3 исключены по `lv_esa=0`):**
+  - `passes_a3_go = True`: `H − D` `myo_sense_psnr = +0,918` дБ (`12/12`, CI `[+0,738; +1,125]`), `myo_hfen = −0,0285` (`12/12`), `valK = −0,0081` (`12/12`), `myo_dynamic_complex_psnr = +0,720` дБ (`12/12`), `H − F72 = +2,374` дБ (`12/12`), `H − QT = +0,289` дБ (`10/12`, CI `[+0,019; +0,559]`).
+  - **Факторная синергия доказана (`12/12`):** `H − H_space_only = +1,554` дБ, `H − H_time_only = +1,615` дБ (обе компоненты по отдельности хуже `F36`).
+  - **Механизм (Парсеваль `9,09e−8`):** `H` снизил MSE миокарда против `D` и в `low_k1_3` (`0,783`, `12/12`), и в `high_k4plus` (`0,864`); `D/H_myo = 1,305×`.
+  - **Против `PromptMR+` в миокарде на 8× (без компенсации шума):** `+0,405` дБ среднее (`−0,215` медиана, `5/12`, CI `[−0,347; +1,258]`), `Myo Dice = 0,9534` vs `0,9411`, `|ΔFAC| = 2,81` vs `2,02` п.п.
+  - **Честные ограничения:** `QT` близок по `myo_hfen` (`0,1606` vs `0,1643`) и `Dice`; анализ record-level внутри OCMR; `R12x_vista` завершён на `9/15` (не включён в GO).
+
+Сверка всех 5 офлайн-верификаторов:
+```bash
+python docs/research/check_pilots.py
+python docs/research/check_dcac_budget.py
+python docs/research/check_phase4c.py
+python docs/research/check_phase4c1.py
+python docs/research/check_phase_a3.py
+```
