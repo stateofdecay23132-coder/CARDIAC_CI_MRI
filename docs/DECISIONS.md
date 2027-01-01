@@ -333,3 +333,9 @@ Section 2 of the locked protocol requires a noise prescan. Only six R8 records m
 [Independent calculations](research/a3_evidence.py) reproduce all 45 archived paired summaries, including medians, percentile intervals and both win directions. The [checker](research/check_phase_a3.py) also compares the counts, decisions, spectral diagnostics and table rows. HFEN is reported separately for SENSE and RSS. Comparing H to either restricted solver measures the effect of removing that component. A factorial interaction would also require the same PCG with both penalties removed. F36 is the starting image. The previous super-additivity claim is withdrawn. Band errors refer to the temporal union of masks and spatial AC penalty energies are measured on the pilot.
 
 The additional analyses use all 15 records for general ROI metrics and only the common valid pairs for changes between accelerations. Their results are exploratory. The first eight usable pairs at 12× confound prescan availability with scanner composition. Keep the same summaries after the last six records arrive. No tuning or new selection by outcome.
+
+## D-037. Separate spectral dispersion from spatial pooling in the AC penalty
+
+2027-01-01 | AI-assisted derivation, R27
+
+The [technical note](research/A3_AC_PENALTY.md) gives an exact signed decomposition on the common F36 pilot and a sufficient condition for a positive D minus H AC energy gap. A positive real 4×4×4 counterexample reverses the ordering under the production Gaussian. The A3 ratios remain empirical diagnostics. Neither the sign of the pilot energy gap nor its Jensen term establishes a reconstruction benefit. The proof and numerical tests are post hoc. Phase 3H, A2c and the A3 protocol stay frozen.
