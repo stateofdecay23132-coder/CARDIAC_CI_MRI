@@ -71,6 +71,16 @@ To regenerate the plot, install Matplotlib and run `python docs/ocmr_comparison.
 - **Signal recovery.** Against its own GD-FISTA starting estimate, Harmonic SENSE improved SENSE PSNR on all 32 scans at both accelerations, by 1.12 dB at 8× and 0.90 dB at 12× on average. The archived PromptMR+ output has no complex phase for an equivalent comparison.
 - **Clinical interpretation.** The heart region includes tissue outside the myocardium. The OCMR functional analysis uses automatic segmentations, and the [report](results/phase3h_harmonic_sense/locked/PHASE3H_REPORT.md) records discrepancies in reference frames and areas. Higher PSNR alone does not establish a clinical benefit.
 
+## Held-out OCMR records
+
+A separate check used one short-axis slice from each of 15 further OCMR records at both accelerations. Twelve records had valid automatic myocardial masks. Six of those had a noise prescan, short of the minimum of ten in the [protocol](docs/research/A3_OCMR_HELD_OUT_PROTOCOL_RU.md). The primary 8× result remains **inconclusive**.
+
+Within the 12 masks, Harmonic SENSE improved magnitude SENSE PSNR over its 36-step GD-FISTA input by 0.87 dB at 8× and 0.90 dB at 12× on average. The difference was positive on every record at both accelerations. Against a temporal-only control (QT), the gains were 0.29 and 0.34 dB.
+
+The secondary 12× comparison with PromptMR+ gave mixed results. Harmonic SENSE had higher myocardial RSS PSNR on 9 of 12 records and larger absolute error in automated left ventricular fractional area change on 10 of 12. The reference contours came from a frozen segmentation model. This experiment used no expert contours.
+
+[Paired figure](docs/figures/a3_paired.svg) · [Full results and exclusions](docs/research/A3_OCMR_12X_RESULTS_RU.md) · [Verify all tables offline](docs/research/check_a3_final.py) with `python docs/research/check_a3_final.py`.
+
 ## From slices to a moving volume
 
 Can we recover missing slices and cardiac phases together? In a separate experiment we held out both in 80 cases from M&Ms and M&Ms-2, with 20 cases each from Canon, GE, Philips and Siemens. We **simulated** multi-coil measurements at 8× on the observed slices and phases. A frozen nnU-Net segmented the reconstructed volumes for comparison with expert labels.
@@ -87,7 +97,7 @@ Allowing tissue to move and change intensity improved full-image PSNR over linea
 
 [Volume synthesis code](src/inr4d/recon/metamorphosis4d.py) · [Paired results](results/phase4a_3_mnms80/PHASE4A_4A3_MNMS80_REPORT.md) · [Study summary](results/phase4a_3_mnms80/phase4a_4a3_mnms80_summary.json)
 
-The volume study is on hold. The next question is whether the Harmonic SENSE refinement improves the initial GD-FISTA reconstruction in a separate cohort. The [draft protocol](docs/research/VALIDATION_DRAFT_RU.md) describes the data and controls needed to test that question.
+The volume study is on hold. The next question is whether the Harmonic SENSE refinement transfers to an independent source of multi-coil cine MRI. The [draft protocol](docs/research/VALIDATION_DRAFT_RU.md) describes the data and controls needed to test that question.
 
 ## Reproduction and earlier work
 

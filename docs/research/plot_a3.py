@@ -1,4 +1,4 @@
-"""AI-assisted: reproduce two descriptive 8× figures from the R23 records, without any images."""
+"""AI-assisted: reproduce A3 figures from recorded scores, without any images."""
 
 from __future__ import annotations
 
@@ -216,13 +216,108 @@ def contributions(records, cohort):
     return fig
 
 
+def acceleration_pairs(records, cohort):
+    """Both accelerations for the same records, with the 12× FAC error contrast."""
+    fig = Figure(figsize=(12, 6.8))
+    fields = {r["file"]: r["field_t"] for r in cohort["records"]}
+    groups = [ev.same_records(records, k)["files"] for k in ("prescan", "fallback")]
+    names = [name for group in groups for name in group]
+    ev.check([len(g) for g in groups] == [6, 6], "Unexpected paired cohort")
+    r8, r12 = ([records[acc][name] for name in names] for acc in (ev.R8, ev.R12))
+    bottom, height = 0.213, 0.556
+    rows = list(range(12, 6, -1)) + list(range(5, -1, -1))
+
+    def ypos(y):
+        return bottom + height * (y + 0.5) / 13
+
+    text(fig, 0.033, 0.932, "Paired myocardial PSNR differences", 18, bold=True)
+    text(
+        fig,
+        0.967,
+        0.932,
+        "OCMR   /   12 records with valid pseudo-labels",
+        10,
+        SLATE,
+        align="right",
+    )
+    text(
+        fig,
+        0.033,
+        0.865,
+        "Harmonic SENSE (H) minus the indicated method. Higher PSNR favours H.",
+        10.5,
+        SLATE,
+    )
+    for x, color, marker, label in [(0.774, ORANGE, "o", "8×"), (0.854, TEAL, "D", "12×")]:
+        fig.add_artist(
+            Line2D(
+                [x], [0.865], marker=marker, markersize=7, color=color, transform=fig.transFigure
+            )
+        )
+        text(fig, x + 0.013, 0.865, label, 11, color, True)
+    text(fig, 0.033, 0.797, "File", 10, bold=True)
+    text(fig, 0.092, 0.797, "Field", 10, bold=True)
+    text(fig, 0.16, 0.797, "Noise", 10, bold=True)
+    text(fig, 0.967, 0.797, "Δ FAC error", 10, bold=True, align="right")
+    rule(fig, 0.775)
+    rule(fig, ypos(6))
+    fac = ev.diff(r12, ev.PM, "abs_lv_fac_err_auto_pp")
+    for name, y, error in zip(names, rows, fac, strict=True):
+        text(fig, 0.033, ypos(y), name[3:7])
+        text(fig, 0.092, ypos(y), f"{fields[name]:g} T", 9.5, SLATE)
+        text(fig, 0.16, ypos(y), "Prescan" if y > 6 else "Edges", 9.5, SLATE)
+        text(fig, 0.967, ypos(y), f"{error:+.2f} pp".replace("-", "−"), 10, align="right")
+    for x, width, arm, key, lim, ticks in [
+        (0.259, 0.154, "D", ev.SENSE, (-0.12, 1.94), [0, 0.5, 1, 1.5]),
+        (0.46, 0.161, "QT", ev.SENSE, (-0.75, 1.4), [-0.5, 0, 0.5, 1]),
+        (0.666, 0.18, ev.PM, ev.RSS, (-1.75, 7.1), [0, 2, 4, 6]),
+    ]:
+        domain = "RSS" if key == ev.RSS else "SENSE"
+        text(fig, x + width / 2, 0.797, f"H − {arm}   ·   {domain}", 10, bold=True, align="center")
+        ax = panel(fig, [x, bottom, width, height], lim, ticks, 12)
+        first, second = (ev.diff(g, arm, key) for g in (r8, r12))
+        for y, a, b in zip(rows, first, second, strict=True):
+            ev.check(lim[0] <= min(a, b) and max(a, b) <= lim[1], "Clipped pair")
+            ax.plot([a, b], [y + 0.09, y - 0.09], color="#a5b5bf", lw=1.2)
+            ax.plot(a, y + 0.09, marker="o", color=ORANGE, ms=5.9, mec="white", mew=0.6)
+            ax.plot(b, y - 0.09, marker="D", color=TEAL, ms=5.5, mec="white", mew=0.6)
+        text(fig, x + width / 2, 0.136, "PSNR difference (dB)", 9, SLATE, align="center")
+    rule(fig, 0.108)
+    text(
+        fig,
+        0.033,
+        0.073,
+        "FAC column    H minus PromptMR+ at 12× in absolute LV fractional area change error. Positive values favour PromptMR+.",
+        9.6,
+        SLATE,
+    )
+    text(
+        fig,
+        0.033,
+        0.035,
+        "Both FAC and the myocardial masks use automated segmentation. Edges denotes noise calibration from the outer readout.",
+        9.6,
+        SLATE,
+    )
+    return fig
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--output", type=Path, default=HERE.parent / "figures")
     p.add_argument("--format", choices=["svg", "png", "pdf"], default="svg")
+    p.add_argument("--paired", action="store_true", help="Use the complete 8× and 12× cohort")
     args = p.parse_args()
-    data, cohort = audit.audit()
-    records = data["records"][ev.R8]
+    if args.paired:
+        if __package__:
+            from . import check_a3_final
+        else:
+            import check_a3_final
+        data, cohort = check_a3_final.load()
+        records = data["records"]
+    else:
+        data, cohort = audit.audit()
+        records = data["records"][ev.R8]
     args.output.mkdir(exist_ok=True, parents=True)
     with mpl.rc_context(
         {
@@ -233,10 +328,15 @@ def main():
             "figure.facecolor": "white",
         }
     ):
-        for name, fig in [
-            ("a3_contrasts", forest(records)),
-            ("a3_bands", contributions(records, cohort)),
-        ]:
+        figures = (
+            [("a3_paired", acceleration_pairs(records, cohort))]
+            if args.paired
+            else [
+                ("a3_contrasts", forest(records)),
+                ("a3_bands", contributions(records, cohort)),
+            ]
+        )
+        for name, fig in figures:
             output = args.output / (name + "." + args.format)
             meta = {"Date": None} if args.format == "svg" else {}
             fig.savefig(output, metadata=meta, dpi=190)

@@ -1,0 +1,5529 @@
+{
+  "manifest": {
+    "config": {
+      "seed_sha256": "8652d4f617265119df25026ecc3a80f6d02562d73f27e550b8ed13872e201443",
+      "protocol_sha256": "5883344d1ea46f2612922d1db7253590817a1e7f06e8afb4e5666cff3aed8965",
+      "git_sha": "23ef12ffc4ae8f526c5b0dc1105e023e5a4319f6",
+      "nn_sha256": "c8985f6e18b7738c2bd6c5c035717d7f8350b80b584d59313fe47658f58d3cd5",
+      "pm_sha256": "18db293f0913392e222f5f846fdd90191e918f402ce7bbf8ff5886afab225795",
+      "pm_source": "934eeda6d4d18cd39e406fa1eee9e1f70603cb5e",
+      "accel": 12,
+      "clinical": true,
+      "promptmr": true,
+      "components": true
+    },
+    "slices": {
+      "fs_0068_1_5T.h5": {
+        "sha256": "a92a28daafc5e37dea78fb8fd3daf1c3aa30de2fd77e1c8cbfe1368c53daeeaf",
+        "source": "5e504d56424ba7d9f20fd4c815952c51862bf1043424a53a7ae35efab2f092dd",
+        "index": 7,
+        "missing_ky_per_frame": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "noise_samples_per_coil": 12288
+      },
+      "fs_0069_1_5T.h5": {
+        "sha256": "a165ccc7243fe61cd056c8f7d7d7d3a2c0d47e81a27be78d4070812500501a66",
+        "source": "2c1af79bcb225673dc634c7c570ce4065d24395c434f4e6ccd87db15ee8bbf14",
+        "index": 6,
+        "missing_ky_per_frame": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "noise_samples_per_coil": 12288
+      },
+      "fs_0074_1_5T.h5": {
+        "sha256": "7fae103d9a737086364be63addcdf2ad008d49d7e5c1f43c3c4072abb3cf334b",
+        "source": "dc95b3bac0506af8432e2408b06599c0a80a321ae38fe609526d6ec3fe5fae02",
+        "index": 6,
+        "missing_ky_per_frame": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "noise_samples_per_coil": 12288
+      },
+      "fs_0095_1_5T.h5": {
+        "sha256": "0f451f773839e942f17ea70726512fdbe11ec70885175ab6a548fec9a741eecc",
+        "source": "05e5e1a0d8acadf32fded9406d74d6eebd65291512f6d9fcee12f89bf628e759",
+        "index": 3,
+        "missing_ky_per_frame": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "noise_samples_per_coil": 0
+      },
+      "fs_0146_0_55T.h5": {
+        "sha256": "61db65b92380ed4923c6a9b2bc29d5ecec5bde2a0440d2d6a9217dd306998853",
+        "source": "8d744fff81498962801509616a22229cbf8e790c15091ebc2cee1b507f0f886d",
+        "index": 0,
+        "missing_ky_per_frame": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "noise_samples_per_coil": 0
+      },
+      "fs_0150_0_55T.h5": {
+        "sha256": "edadd157b716189ca63295087c5d0cffaabd264018daf048f795990a6962eec3",
+        "source": "3c117aca13dd07129102eab183fe986a4f168fcce9f25e29f788d51530dcf235",
+        "index": 0,
+        "missing_ky_per_frame": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "noise_samples_per_coil": 0
+      }
+    },
+    "numpy": "2.4.6"
+  },
+  "continuation": {
+    "fs_0068_1_5T.h5": {
+      "gpu": "NVIDIA L4",
+      "torch": "2.14.1+cu130",
+      "python": "3.13.18",
+      "numpy": "2.4.6",
+      "scipy": "1.16.3",
+      "cuda": "13.0"
+    },
+    "fs_0069_1_5T.h5": {
+      "gpu": "NVIDIA L4",
+      "torch": "2.14.1+cu130",
+      "python": "3.13.18",
+      "numpy": "2.4.6",
+      "scipy": "1.16.3",
+      "cuda": "13.0"
+    },
+    "fs_0074_1_5T.h5": {
+      "gpu": "NVIDIA L4",
+      "torch": "2.14.1+cu130",
+      "python": "3.13.18",
+      "numpy": "2.4.6",
+      "scipy": "1.16.3",
+      "cuda": "13.0"
+    },
+    "fs_0095_1_5T.h5": {
+      "gpu": "NVIDIA L4",
+      "torch": "2.14.1+cu130",
+      "python": "3.13.18",
+      "numpy": "2.4.6",
+      "scipy": "1.16.3",
+      "cuda": "13.0"
+    },
+    "fs_0146_0_55T.h5": {
+      "gpu": "NVIDIA L4",
+      "torch": "2.14.1+cu130",
+      "python": "3.13.18",
+      "numpy": "2.4.6",
+      "scipy": "1.16.3",
+      "cuda": "13.0"
+    },
+    "fs_0150_0_55T.h5": {
+      "gpu": "NVIDIA L4",
+      "torch": "2.14.1+cu130",
+      "python": "3.13.18",
+      "numpy": "2.4.6",
+      "scipy": "1.16.3",
+      "cuda": "13.0"
+    }
+  },
+  "added": {
+    "fs_0068_1_5T.h5": {
+      "file": "fs_0068_1_5T.h5",
+      "slice_idx": 7,
+      "excluded": false,
+      "has_noise_prescan": true,
+      "ky_support_frac": 1.0,
+      "h5_sha256": "5e504d56424ba7d9f20fd4c815952c51862bf1043424a53a7ae35efab2f092dd",
+      "mask_sha256": "824a4cd53c091f38662f5195ef3b0719ad4902dee24fde1e47075320926bd0fb",
+      "shape": [
+        28,
+        156,
+        192,
+        22
+      ],
+      "accel": 12,
+      "r_eff": 12.0,
+      "mask_source": "nnunet_pseudo_label",
+      "myo_valid": true,
+      "myo_exclusion_reason": null,
+      "roi": [
+        73,
+        129,
+        35,
+        103,
+        101,
+        69
+      ],
+      "scores": {
+        "F36": {
+          "sense_psnr_roi": 33.72650528990241,
+          "sense_hfen_roi": 0.2086332973342941,
+          "sense_xt_ssim": 0.872363428142147,
+          "complex_psnr_roi": 31.896582726737627,
+          "dynamic_complex_psnr_roi": 32.66957034176405,
+          "heart_roi_rss_psnr": 33.28771095872897,
+          "myo_sense_psnr": 33.67817727822497,
+          "myo_hfen": 0.2535092108400911,
+          "myo_complex_psnr": 31.952369923312233,
+          "myo_dynamic_complex_psnr": 32.53030281965653,
+          "myo_curve_nrmse": 0.08117388655770531,
+          "myo_boundary_mag_rmse": 3.7107631703378376,
+          "myo_boundary_complex_rmse": 4.3268317670156335,
+          "myo_xt_ssim": 0.8790300619600797,
+          "valK": 0.4583698999565967,
+          "myo_rss_psnr": 34.061080202178864,
+          "myo_rss_hfen": 0.2523128566166608,
+          "clinical": {
+            "mean_dice_edes": 0.9561555283684401,
+            "lv_dice_edes": 0.9664451863789623,
+            "myo_dice_edes": 0.9293076109936576,
+            "rv_dice_edes": 0.9727137877327005,
+            "lv_myo_hd95_mm": 1.97917,
+            "lv_hd95_mm": 1.97917,
+            "myo_hd95_mm": 1.97917,
+            "rv_hd95_mm": 1.97917,
+            "abs_lv_fac_err_auto_pp": 6.637821136781817,
+            "abs_lv_fac_err_oracle_pp": 7.376072600986092
+          }
+        },
+        "F72": {
+          "sense_psnr_roi": 34.19115519915857,
+          "sense_hfen_roi": 0.17758817677323008,
+          "sense_xt_ssim": 0.8751604872638948,
+          "complex_psnr_roi": 31.88769773099702,
+          "dynamic_complex_psnr_roi": 32.84278668300845,
+          "heart_roi_rss_psnr": 33.72941986528599,
+          "myo_sense_psnr": 33.8594990456772,
+          "myo_hfen": 0.2161781300050095,
+          "myo_complex_psnr": 31.604564013924566,
+          "myo_dynamic_complex_psnr": 32.26532686733585,
+          "myo_curve_nrmse": 0.060809710395004324,
+          "myo_boundary_mag_rmse": 3.4159887469514967,
+          "myo_boundary_complex_rmse": 4.272902773918655,
+          "myo_xt_ssim": 0.8729260987502862,
+          "valK": 0.35390607982355204,
+          "myo_rss_psnr": 34.03758472021839,
+          "myo_rss_hfen": 0.21765006951852706,
+          "clinical": {
+            "mean_dice_edes": 0.9654469154910149,
+            "lv_dice_edes": 0.97488533377542,
+            "myo_dice_edes": 0.9452941176470588,
+            "rv_dice_edes": 0.9761612950505658,
+            "lv_myo_hd95_mm": 1.97917,
+            "lv_hd95_mm": 1.97917,
+            "myo_hd95_mm": 1.97917,
+            "rv_hd95_mm": 1.97917,
+            "abs_lv_fac_err_auto_pp": 5.01356700107042,
+            "abs_lv_fac_err_oracle_pp": 5.333600305349236
+          }
+        },
+        "QT": {
+          "sense_psnr_roi": 34.50928202249965,
+          "sense_hfen_roi": 0.17592243846117891,
+          "sense_xt_ssim": 0.8879758863653134,
+          "complex_psnr_roi": 32.48068602085753,
+          "dynamic_complex_psnr_roi": 33.47214475401705,
+          "heart_roi_rss_psnr": 33.986881248307846,
+          "myo_sense_psnr": 33.910321342155655,
+          "myo_hfen": 0.23327457124396012,
+          "myo_complex_psnr": 32.159446201641614,
+          "myo_dynamic_complex_psnr": 32.9721522447075,
+          "myo_curve_nrmse": 0.07693192301061706,
+          "myo_boundary_mag_rmse": 3.6182822390987353,
+          "myo_boundary_complex_rmse": 4.235425745307968,
+          "myo_xt_ssim": 0.8927485987138266,
+          "valK": 0.3389627945887813,
+          "myo_rss_psnr": 34.27157654151917,
+          "myo_rss_hfen": 0.23248229976628548,
+          "clinical": {
+            "mean_dice_edes": 0.9527475445767464,
+            "lv_dice_edes": 0.9648484848484848,
+            "myo_dice_edes": 0.921498183437402,
+            "rv_dice_edes": 0.9718959654443525,
+            "lv_myo_hd95_mm": 1.97917,
+            "lv_hd95_mm": 1.97917,
+            "myo_hd95_mm": 1.97917,
+            "rv_hd95_mm": 1.97917,
+            "abs_lv_fac_err_auto_pp": 7.252645303645757,
+            "abs_lv_fac_err_oracle_pp": 8.153114186851205
+          }
+        },
+        "D": {
+          "sense_psnr_roi": 33.934709091197256,
+          "sense_hfen_roi": 0.21152685958371362,
+          "sense_xt_ssim": 0.8789283689086089,
+          "complex_psnr_roi": 32.446315925531074,
+          "dynamic_complex_psnr_roi": 33.09460674519252,
+          "heart_roi_rss_psnr": 33.4617205690841,
+          "myo_sense_psnr": 33.37801744145629,
+          "myo_hfen": 0.2832322987093757,
+          "myo_complex_psnr": 32.18900319810626,
+          "myo_dynamic_complex_psnr": 32.52927886921903,
+          "myo_curve_nrmse": 0.09528336088521565,
+          "myo_boundary_mag_rmse": 3.994470887467945,
+          "myo_boundary_complex_rmse": 4.4192742647753995,
+          "myo_xt_ssim": 0.9069868584336223,
+          "valK": 0.3248936907308174,
+          "myo_rss_psnr": 33.890198536739874,
+          "myo_rss_hfen": 0.28046198340517753,
+          "clinical": {
+            "mean_dice_edes": 0.9405834592436942,
+            "lv_dice_edes": 0.9531611154417576,
+            "myo_dice_edes": 0.9002861477989023,
+            "rv_dice_edes": 0.9683031144904226,
+            "lv_myo_hd95_mm": 1.97917,
+            "lv_hd95_mm": 1.97917,
+            "myo_hd95_mm": 1.97917,
+            "rv_hd95_mm": 1.97917,
+            "abs_lv_fac_err_auto_pp": 9.823320660665608,
+            "abs_lv_fac_err_oracle_pp": 11.132701544182204
+          }
+        },
+        "H": {
+          "sense_psnr_roi": 34.952180649368735,
+          "sense_hfen_roi": 0.17298429822508815,
+          "sense_xt_ssim": 0.8977674318865352,
+          "complex_psnr_roi": 33.1497877002679,
+          "dynamic_complex_psnr_roi": 33.94030222972856,
+          "heart_roi_rss_psnr": 34.304181754792765,
+          "myo_sense_psnr": 34.56192751938674,
+          "myo_hfen": 0.22467842569626897,
+          "myo_complex_psnr": 32.95188199999566,
+          "myo_dynamic_complex_psnr": 33.48568430901716,
+          "myo_curve_nrmse": 0.07126477602400685,
+          "myo_boundary_mag_rmse": 3.4210786523592076,
+          "myo_boundary_complex_rmse": 3.9301750000401365,
+          "myo_xt_ssim": 0.9103014287016414,
+          "valK": 0.3214108154223582,
+          "myo_rss_psnr": 34.92547718395202,
+          "myo_rss_hfen": 0.22456902521391162,
+          "clinical": {
+            "mean_dice_edes": 0.9528904367848429,
+            "lv_dice_edes": 0.9639285714285715,
+            "myo_dice_edes": 0.9212144867882572,
+            "rv_dice_edes": 0.9735282521376999,
+            "lv_myo_hd95_mm": 1.97917,
+            "lv_hd95_mm": 1.97917,
+            "myo_hd95_mm": 1.97917,
+            "rv_hd95_mm": 1.97917,
+            "abs_lv_fac_err_auto_pp": 7.363773949848969,
+            "abs_lv_fac_err_oracle_pp": 8.382384861910907
+          }
+        },
+        "H_space_only": {
+          "sense_psnr_roi": 34.58131167351101,
+          "sense_hfen_roi": 0.18131588564628406,
+          "sense_xt_ssim": 0.8873425362911399,
+          "complex_psnr_roi": 32.75724544850981,
+          "dynamic_complex_psnr_roi": 33.71573668562445,
+          "heart_roi_rss_psnr": 34.05082356229725,
+          "myo_sense_psnr": 34.37069464693222,
+          "myo_hfen": 0.2288585086618766,
+          "myo_complex_psnr": 32.67814939078671,
+          "myo_dynamic_complex_psnr": 33.21908729796539,
+          "myo_curve_nrmse": 0.07080375951892216,
+          "myo_boundary_mag_rmse": 3.472646459598528,
+          "myo_boundary_complex_rmse": 4.0175073290002565,
+          "myo_xt_ssim": 0.9069794429566111,
+          "valK": 0.34019827279027726,
+          "myo_rss_psnr": 34.686723043218436,
+          "myo_rss_hfen": 0.22790944572131477,
+          "clinical": {
+            "mean_dice_edes": 0.952042957625781,
+            "lv_dice_edes": 0.9637449661099642,
+            "myo_dice_edes": 0.9189460756949872,
+            "rv_dice_edes": 0.9734378310723912,
+            "lv_myo_hd95_mm": 1.97917,
+            "lv_hd95_mm": 1.97917,
+            "myo_hd95_mm": 1.97917,
+            "rv_hd95_mm": 1.97917,
+            "abs_lv_fac_err_auto_pp": 6.851086155422038,
+            "abs_lv_fac_err_oracle_pp": 8.428168653082153
+          }
+        },
+        "H_time_only": {
+          "sense_psnr_roi": 34.33018420180546,
+          "sense_hfen_roi": 0.17355618365684308,
+          "sense_xt_ssim": 0.885748412259603,
+          "complex_psnr_roi": 32.04019665195984,
+          "dynamic_complex_psnr_roi": 33.07367865261663,
+          "heart_roi_rss_psnr": 33.88669078652987,
+          "myo_sense_psnr": 33.632847311383415,
+          "myo_hfen": 0.2273451335522009,
+          "myo_complex_psnr": 31.53568989334522,
+          "myo_dynamic_complex_psnr": 32.30993245368691,
+          "myo_curve_nrmse": 0.07410567148105009,
+          "myo_boundary_mag_rmse": 3.630931694382309,
+          "myo_boundary_complex_rmse": 4.416037678838424,
+          "myo_xt_ssim": 0.8822420227840745,
+          "valK": 0.35830509181872355,
+          "myo_rss_psnr": 33.956095809797134,
+          "myo_rss_hfen": 0.2270979405387464,
+          "clinical": {
+            "mean_dice_edes": 0.9578063376467307,
+            "lv_dice_edes": 0.9654848950332822,
+            "myo_dice_edes": 0.9296691277003009,
+            "rv_dice_edes": 0.978264990206609,
+            "lv_myo_hd95_mm": 1.97917,
+            "lv_hd95_mm": 1.97917,
+            "myo_hd95_mm": 1.97917,
+            "rv_hd95_mm": 1.97917,
+            "abs_lv_fac_err_auto_pp": 7.212096985746946,
+            "abs_lv_fac_err_oracle_pp": 7.995167095766156
+          }
+        },
+        "PromptMR+": {
+          "output_type": "rss_magnitude_only",
+          "heart_roi_rss_psnr": 31.43805472438273,
+          "heart_roi_rss_ssim": 0.9103122104801858,
+          "heart_roi_rss_hfen": 0.2580561492972125,
+          "heart_roi_rss_xt_ssim": 0.8845432357391874,
+          "myo_rss_psnr": 33.66519904791992,
+          "myo_rss_hfen": 0.22925009203765043,
+          "total_sec": 13.639120931999969,
+          "clinical": {
+            "mean_dice_edes": 0.9557794047471923,
+            "lv_dice_edes": 0.9710883786129096,
+            "myo_dice_edes": 0.9221516514470038,
+            "rv_dice_edes": 0.9740981841816632,
+            "lv_myo_hd95_mm": 1.97917,
+            "lv_hd95_mm": 1.97917,
+            "myo_hd95_mm": 1.97917,
+            "rv_hd95_mm": 1.97917,
+            "abs_lv_fac_err_auto_pp": 3.5476429661048456,
+            "abs_lv_fac_err_oracle_pp": 3.5476429661048456
+          }
+        }
+      },
+      "costs": {
+        "F36": {
+          "iterations": 36,
+          "stage1_sec": 4.047727331000033,
+          "stage2_sec": 0.0,
+          "total_sec": 4.047727331000033,
+          "a_calls_total": 66,
+          "ah_calls_total": 74,
+          "fft_normal_calls": 66,
+          "gmap_a_calls": 30,
+          "gmap_ah_calls": 37,
+          "gmap_normal_calls": 30,
+          "gram_normal_calls": 0,
+          "svd_calls": 36,
+          "rel_step_change": 0.004888296847227557,
+          "data_normal_residual": 0.017969210727870888
+        },
+        "F72": {
+          "iterations": 72,
+          "stage1_sec": 5.326786797000011,
+          "stage2_sec": 0.0,
+          "total_sec": 5.326786797000011,
+          "a_calls_total": 102,
+          "ah_calls_total": 110,
+          "fft_normal_calls": 102,
+          "gmap_a_calls": 30,
+          "gmap_ah_calls": 37,
+          "gmap_normal_calls": 30,
+          "gram_normal_calls": 0,
+          "svd_calls": 72,
+          "rel_step_change": 0.004872739433813925,
+          "data_normal_residual": 0.017433407257320295
+        },
+        "QT": {
+          "steps": 28,
+          "residual": 0.00033337462809868157,
+          "stage1_sec": 4.047727331000033,
+          "stage2_sec": 0.3341571040000417,
+          "total_sec": 4.3818844350000745,
+          "a_calls_total": 66,
+          "ah_calls_total": 75,
+          "fft_normal_calls": 66,
+          "gram_normal_calls": 30,
+          "svd_calls": 36
+        },
+        "D": {
+          "steps": 28,
+          "residual": 0.00012434647942427546,
+          "stage1_sec": 4.047727331000033,
+          "stage2_sec": 0.3795386269999881,
+          "total_sec": 4.427265958000021,
+          "a_calls_total": 66,
+          "ah_calls_total": 75,
+          "fft_normal_calls": 66,
+          "gram_normal_calls": 30,
+          "svd_calls": 36
+        },
+        "H": {
+          "steps": 28,
+          "residual": 0.00014267278311308473,
+          "stage1_sec": 4.047727331000033,
+          "stage2_sec": 0.42058229400004166,
+          "total_sec": 4.4683096250000744,
+          "a_calls_total": 66,
+          "ah_calls_total": 75,
+          "fft_normal_calls": 66,
+          "gram_normal_calls": 30,
+          "svd_calls": 36
+        },
+        "H_space_only": {
+          "steps": 28,
+          "residual": 0.0006784834549762309,
+          "stage1_sec": 4.047727331000033,
+          "stage2_sec": 0.4194702230000189,
+          "total_sec": 4.467197554000052,
+          "a_calls_total": 66,
+          "ah_calls_total": 75,
+          "fft_normal_calls": 66,
+          "gram_normal_calls": 30,
+          "svd_calls": 36
+        },
+        "H_time_only": {
+          "steps": 28,
+          "residual": 0.000446273508714512,
+          "stage1_sec": 4.047727331000033,
+          "stage2_sec": 0.42033277400003044,
+          "total_sec": 4.468060105000063,
+          "a_calls_total": 66,
+          "ah_calls_total": 75,
+          "fft_normal_calls": 66,
+          "gram_normal_calls": 30,
+          "svd_calls": 36
+        }
+      },
+      "mechanistic": {
+        "myo_2d_pixels": 642,
+        "gt_myo_harmonic_energy_frac": {
+          "1": 0.669629274996481,
+          "2": 0.13121865732012608,
+          "3": 0.08552740699876461,
+          "4": 0.045032152223998,
+          "5": 0.024658083093849002,
+          "6": 0.01624607297358298,
+          "7": 0.010581129542225608,
+          "8": 0.006074707355808562,
+          "9": 0.004994803456641586,
+          "10": 0.004075301189922334,
+          "11": 0.0019624108486003466
+        },
+        "gt_myo_low_k_frac": 0.8863753393153716,
+        "h_myo_weight_profile_by_k": [
+          0.0017913394068865356,
+          0.004118561726692713,
+          0.019863004547872397,
+          0.04390239073079648,
+          0.0676113284240851,
+          0.12885684843430428,
+          0.15274179949660166,
+          0.17120263825759663,
+          0.1973043360611035,
+          0.21311451821091854,
+          0.22459094476163666,
+          0.24028365169811378,
+          0.22459094476163666,
+          0.21311451821091854,
+          0.1973043360611035,
+          0.17120263825759663,
+          0.15274179949660166,
+          0.12885684843430428,
+          0.0676113284240851,
+          0.04390239073079648,
+          0.019863004547872397,
+          0.004118561726692713
+        ],
+        "myo_energy_ratio_d_over_h": 1.5198484511050838,
+        "per_harmonic_myo_mse_H": {
+          "dc": 35.735020008860936,
+          "low_k1_3": 209.3661881375813,
+          "high_k4plus": 120.32992442539748,
+          "total": 365.4311325718397
+        },
+        "per_harmonic_myo_mse_D": {
+          "dc": 33.67228565629836,
+          "low_k1_3": 291.6932079416,
+          "high_k4plus": 128.8573654873534,
+          "total": 454.2228590852518
+        },
+        "parseval_rel_err": 4.343635180521042e-08
+      }
+    },
+    "fs_0069_1_5T.h5": {
+      "file": "fs_0069_1_5T.h5",
+      "slice_idx": 6,
+      "excluded": false,
+      "has_noise_prescan": true,
+      "ky_support_frac": 1.0,
+      "h5_sha256": "2c1af79bcb225673dc634c7c570ce4065d24395c434f4e6ccd87db15ee8bbf14",
+      "mask_sha256": "1fd6c3b228836b959304032d7d3c48bc58fd3cf18a15d3c955a3b895d87e315d",
+      "shape": [
+        24,
+        144,
+        192,
+        25
+      ],
+      "accel": 12,
+      "r_eff": 12.0,
+      "mask_source": "nnunet_pseudo_label",
+      "myo_valid": true,
+      "myo_exclusion_reason": null,
+      "roi": [
+        69,
+        119,
+        86,
+        154,
+        94,
+        120
+      ],
+      "scores": {
+        "F36": {
+          "sense_psnr_roi": 34.001993518501116,
+          "sense_hfen_roi": 0.2474876583510582,
+          "sense_xt_ssim": 0.8939104535088612,
+          "complex_psnr_roi": 32.14338341411404,
+          "dynamic_complex_psnr_roi": 32.70375198230874,
+          "heart_roi_rss_psnr": 33.80933685280723,
+          "myo_sense_psnr": 35.46723481446581,
+          "myo_hfen": 0.2469267214653617,
+          "myo_complex_psnr": 33.26191528802341,
+          "myo_dynamic_complex_psnr": 33.739007004964,
+          "myo_curve_nrmse": 0.11858980535164587,
+          "myo_boundary_mag_rmse": 3.531888448887923,
+          "myo_boundary_complex_rmse": 4.342314761502584,
+          "myo_xt_ssim": 0.912025059257216,
+          "valK": 0.5266320836002806,
+          "myo_rss_psnr": 35.924394320904355,
+          "myo_rss_hfen": 0.24601919740350892,
+          "clinical": {
+            "mean_dice_edes": 0.9546959531125264,
+            "lv_dice_edes": 0.9652564102564103,
+            "myo_dice_edes": 0.9314598887117971,
+            "rv_dice_edes": 0.9673715603693722,
+            "lv_myo_hd95_mm": 1.97917,
+            "lv_hd95_mm": 1.97917,
+            "myo_hd95_mm": 1.97917,
+            "rv_hd95_mm": 1.97917,
+            "abs_lv_fac_err_auto_pp": 4.857229443060149,
+            "abs_lv_fac_err_oracle_pp": 4.857229443060149
+          }
+        },
+        "F72": {
+          "sense_psnr_roi": 34.42110583712756,
+          "sense_hfen_roi": 0.228388621707476,
+          "sense_xt_ssim": 0.8671692995454029,
+          "complex_psnr_roi": 31.975899325376545,
+          "dynamic_complex_psnr_roi": 32.728058883504495,
+          "heart_roi_rss_psnr": 34.31456893973485,
+          "myo_sense_psnr": 34.82656472794898,
+          "myo_hfen": 0.267055001150363,
+          "myo_complex_psnr": 31.92424382491272,
+          "myo_dynamic_complex_psnr": 32.43075436332723,
+          "myo_curve_nrmse": 0.10870373869563241,
+          "myo_boundary_mag_rmse": 3.4956898006161676,
+          "myo_boundary_complex_rmse": 4.709398309780865,
+          "myo_xt_ssim": 0.9035085330965941,
+          "valK": 0.41789688106587775,
+          "myo_rss_psnr": 35.15839638563478,
+          "myo_rss_hfen": 0.268690240928054,
+          "clinical": {
+            "mean_dice_edes": 0.9588788634615466,
+            "lv_dice_edes": 0.9635575942915393,
+            "myo_dice_edes": 0.9434524292209301,
+            "rv_dice_edes": 0.9696265668721705,
+            "lv_myo_hd95_mm": 1.97917,
+            "lv_hd95_mm": 1.97917,
+            "myo_hd95_mm": 1.97917,
+            "rv_hd95_mm": 1.97917,
+            "abs_lv_fac_err_auto_pp": 2.6188892583970755,
+            "abs_lv_fac_err_oracle_pp": 2.6188892583970755
+          }
+        },
+        "QT": {
+          "sense_psnr_roi": 36.177642144144926,
+          "sense_hfen_roi": 0.17555764664981288,
+          "sense_xt_ssim": 0.9286819727072573,
+          "complex_psnr_roi": 33.763861786194944,
+          "dynamic_complex_psnr_roi": 34.61815616454393,
+          "heart_roi_rss_psnr": 35.8238310174212,
+          "myo_sense_psnr": 36.43795639043044,
+          "myo_hfen": 0.21184062347520433,
+          "myo_complex_psnr": 34.09621230476405,
+          "myo_dynamic_complex_psnr": 34.92914650528907,
+          "myo_curve_nrmse": 0.09371823899215127,
+          "myo_boundary_mag_rmse": 3.2220967702705754,
+          "myo_boundary_complex_rmse": 4.043081228268532,
+          "myo_xt_ssim": 0.9302962743104571,
+          "valK": 0.39155224773002384,
+          "myo_rss_psnr": 36.79813752254896,
+          "myo_rss_hfen": 0.21235860378889615,
+          "clinical": {
+            "mean_dice_edes": 0.952047671160566,
+            "lv_dice_edes": 0.9608435692467667,
+            "myo_dice_edes": 0.9231873458070432,
+            "rv_dice_edes": 0.9721120984278879,
+            "lv_myo_hd95_mm": 1.97917,
+            "lv_hd95_mm": 1.97917,
+            "myo_hd95_mm": 1.97917,
+            "rv_hd95_mm": 1.97917,
+            "abs_lv_fac_err_auto_pp": 7.0452985586822265,
+            "abs_lv_fac_err_oracle_pp": 7.0452985586822265
+          }
+        },
+        "D": {
+          "sense_psnr_roi": 35.32027127366738,
+          "sense_hfen_roi": 0.206338508515388,
+          "sense_xt_ssim": 0.9122682706139308,
+          "complex_psnr_roi": 33.33616412535666,
+          "dynamic_complex_psnr_roi": 33.998389109930386,
+          "heart_roi_rss_psnr": 34.98088206416439,
+          "myo_sense_psnr": 35.256094644183385,
+          "myo_hfen": 0.2732006237242338,
+          "myo_complex_psnr": 33.42019416886869,
+          "myo_dynamic_complex_psnr": 33.88303941030546,
+          "myo_curve_nrmse": 0.11803178334762132,
+          "myo_boundary_mag_rmse": 3.709357678720604,
+          "myo_boundary_complex_rmse": 4.475325539376565,
+          "myo_xt_ssim": 0.9242509057909601,
+          "valK": 0.37494198639826354,
+          "myo_rss_psnr": 35.71881360648523,
+          "myo_rss_hfen": 0.27378003030179693,
+          "clinical": {
+            "mean_dice_edes": 0.9461833822529361,
+            "lv_dice_edes": 0.9594121616904423,
+            "myo_dice_edes": 0.9081952817340588,
+            "rv_dice_edes": 0.970942703334307,
+            "lv_myo_hd95_mm": 1.97917,
+            "lv_hd95_mm": 1.97917,
+            "myo_hd95_mm": 1.97917,
+            "rv_hd95_mm": 1.97917,
+            "abs_lv_fac_err_auto_pp": 5.99224173131892,
+            "abs_lv_fac_err_oracle_pp": 5.99224173131892
+          }
+        },
+        "H": {
+          "sense_psnr_roi": 36.37960771243439,
+          "sense_hfen_roi": 0.1748399729041386,
+          "sense_xt_ssim": 0.9302469544190588,
+          "complex_psnr_roi": 34.188604271690906,
+          "dynamic_complex_psnr_roi": 34.94030930577181,
+          "heart_roi_rss_psnr": 35.95099430272007,
+          "myo_sense_psnr": 36.63243774251102,
+          "myo_hfen": 0.21468766497234099,
+          "myo_complex_psnr": 34.35878635693898,
+          "myo_dynamic_complex_psnr": 34.96542284823733,
+          "myo_curve_nrmse": 0.09705381168161681,
+          "myo_boundary_mag_rmse": 3.208652481074182,
+          "myo_boundary_complex_rmse": 3.9745536333344123,
+          "myo_xt_ssim": 0.9341624206457834,
+          "valK": 0.36137774482241536,
+          "myo_rss_psnr": 37.00851572969433,
+          "myo_rss_hfen": 0.21539005802375014,
+          "clinical": {
+            "mean_dice_edes": 0.9516253902966381,
+            "lv_dice_edes": 0.9608431785826539,
+            "myo_dice_edes": 0.9242991207117133,
+            "rv_dice_edes": 0.969733871595547,
+            "lv_myo_hd95_mm": 1.97917,
+            "lv_hd95_mm": 1.97917,
+            "myo_hd95_mm": 1.97917,
+            "rv_hd95_mm": 1.97917,
+            "abs_lv_fac_err_auto_pp": 7.046200109349378,
+            "abs_lv_fac_err_oracle_pp": 7.046200109349378
+          }
+        },
+        "H_space_only": {
+          "sense_psnr_roi": 35.06591002316088,
+          "sense_hfen_roi": 0.2050731477324102,
+          "sense_xt_ssim": 0.9020734985929303,
+          "complex_psnr_roi": 32.82061500649415,
+          "dynamic_complex_psnr_roi": 33.80327171562693,
+          "heart_roi_rss_psnr": 34.90657945168109,
+          "myo_sense_psnr": 35.39904380500753,
+          "myo_hfen": 0.24865586625918223,
+          "myo_complex_psnr": 32.88556818983774,
+          "myo_dynamic_complex_psnr": 33.46088118197252,
+          "myo_curve_nrmse": 0.12689146161763296,
+          "myo_boundary_mag_rmse": 3.6033130596533027,
+          "myo_boundary_complex_rmse": 4.579840640648768,
+          "myo_xt_ssim": 0.9230246818088664,
+          "valK": 0.40036476620314726,
+          "myo_rss_psnr": 35.87744507251155,
+          "myo_rss_hfen": 0.24946299119690685,
+          "clinical": {
+            "mean_dice_edes": 0.9514663525789496,
+            "lv_dice_edes": 0.9582112143102854,
+            "myo_dice_edes": 0.9217812401305401,
+            "rv_dice_edes": 0.9744066032960235,
+            "lv_myo_hd95_mm": 1.97917,
+            "lv_hd95_mm": 1.97917,
+            "myo_hd95_mm": 1.97917,
+            "rv_hd95_mm": 1.97917,
+            "abs_lv_fac_err_auto_pp": 7.575189251858433,
+            "abs_lv_fac_err_oracle_pp": 7.575189251858433
+          }
+        },
+        "H_time_only": {
+          "sense_psnr_roi": 35.246610726234884,
+          "sense_hfen_roi": 0.199057351044666,
+          "sense_xt_ssim": 0.9135925872624562,
+          "complex_psnr_roi": 32.63582387655032,
+          "dynamic_complex_psnr_roi": 33.53242830613506,
+          "heart_roi_rss_psnr": 35.087170892005034,
+          "myo_sense_psnr": 35.442427843685465,
+          "myo_hfen": 0.23546861227048665,
+          "myo_complex_psnr": 32.89921516404181,
+          "myo_dynamic_complex_psnr": 33.6813447956505,
+          "myo_curve_nrmse": 0.10965448580972423,
+          "myo_boundary_mag_rmse": 3.47435685528176,
+          "myo_boundary_complex_rmse": 4.502041701171073,
+          "myo_xt_ssim": 0.9107752541223366,
+          "valK": 0.43544959303011643,
+          "myo_rss_psnr": 35.86679137998351,
+          "myo_rss_hfen": 0.23682515056795342,
+          "clinical": {
+            "mean_dice_edes": 0.9596149664947434,
+            "lv_dice_edes": 0.9654292669225728,
+            "myo_dice_edes": 0.9354079914126552,
+            "rv_dice_edes": 0.9780076411490024,
+            "lv_myo_hd95_mm": 1.97917,
+            "lv_hd95_mm": 1.97917,
+            "myo_hd95_mm": 1.97917,
+            "rv_hd95_mm": 1.97917,
+            "abs_lv_fac_err_auto_pp": 5.258064516129039,
+            "abs_lv_fac_err_oracle_pp": 5.258064516129039
+          }
+        },
+        "PromptMR+": {
+          "output_type": "rss_magnitude_only",
+          "heart_roi_rss_psnr": 31.089445946742945,
+          "heart_roi_rss_ssim": 0.8726275091338329,
+          "heart_roi_rss_hfen": 0.30448556266757043,
+          "heart_roi_rss_xt_ssim": 0.8806930636677982,
+          "myo_rss_psnr": 32.42923055954061,
+          "myo_rss_hfen": 0.2803380790317535,
+          "total_sec": 12.175464132000002,
+          "clinical": {
+            "mean_dice_edes": 0.9272068518870098,
+            "lv_dice_edes": 0.9437208935196149,
+            "myo_dice_edes": 0.87301908477265,
+            "rv_dice_edes": 0.9648805773687645,
+            "lv_myo_hd95_mm": 2.7957169288175545,
+            "lv_hd95_mm": 2.3890695281209795,
+            "myo_hd95_mm": 3.2023643295141295,
+            "rv_hd95_mm": 2.2251097168725855,
+            "abs_lv_fac_err_auto_pp": 1.7583289264939097,
+            "abs_lv_fac_err_oracle_pp": 1.7583289264939097
+          }
+        }
+      },
+      "costs": {
+        "F36": {
+          "iterations": 36,
+          "stage1_sec": 3.5469223230000466,
+          "stage2_sec": 0.0,
+          "total_sec": 3.5469223230000466,
+          "a_calls_total": 66,
+          "ah_calls_total": 74,
+          "fft_normal_calls": 66,
+          "gmap_a_calls": 30,
+          "gmap_ah_calls": 37,
+          "gmap_normal_calls": 30,
+          "gram_normal_calls": 0,
+          "svd_calls": 36,
+          "rel_step_change": 0.004228528881199079,
+          "data_normal_residual": 0.013074962023205926
+        },
+        "F72": {
+          "iterations": 72,
+          "stage1_sec": 4.703400274000046,
+          "stage2_sec": 0.0,
+          "total_sec": 4.703400274000046,
+          "a_calls_total": 102,
+          "ah_calls_total": 110,
+          "fft_normal_calls": 102,
+          "gmap_a_calls": 30,
+          "gmap_ah_calls": 37,
+          "gmap_normal_calls": 30,
+          "gram_normal_calls": 0,
+          "svd_calls": 72,
+          "rel_step_change": 0.004250961644908884,
+          "data_normal_residual": 0.012605188086950499
+        },
+        "QT": {
+          "steps": 28,
+          "residual": 0.00031682715052738786,
+          "stage1_sec": 3.5469223230000466,
+          "stage2_sec": 0.15728684900005874,
+          "total_sec": 3.7042091720001054,
+          "a_calls_total": 66,
+          "ah_calls_total": 75,
+          "fft_normal_calls": 66,
+          "gram_normal_calls": 30,
+          "svd_calls": 36
+        },
+        "D": {
+          "steps": 28,
+          "residual": 0.0002062092680716887,
+          "stage1_sec": 3.5469223230000466,
+          "stage2_sec": 0.20606984600004807,
+          "total_sec": 3.7529921690000947,
+          "a_calls_total": 66,
+          "ah_calls_total": 75,
+          "fft_normal_calls": 66,
+          "gram_normal_calls": 30,
+          "svd_calls": 36
+        },
+        "H": {
+          "steps": 28,
+          "residual": 0.0002344119275221601,
+          "stage1_sec": 3.5469223230000466,
+          "stage2_sec": 0.1670494130000293,
+          "total_sec": 3.713971736000076,
+          "a_calls_total": 66,
+          "ah_calls_total": 75,
+          "fft_normal_calls": 66,
+          "gram_normal_calls": 30,
+          "svd_calls": 36
+        },
+        "H_space_only": {
+          "steps": 28,
+          "residual": 0.0007863781647756696,
+          "stage1_sec": 3.5469223230000466,
+          "stage2_sec": 0.16700078400003804,
+          "total_sec": 3.7139231070000847,
+          "a_calls_total": 66,
+          "ah_calls_total": 75,
+          "fft_normal_calls": 66,
+          "gram_normal_calls": 30,
+          "svd_calls": 36
+        },
+        "H_time_only": {
+          "steps": 28,
+          "residual": 0.0004376042343210429,
+          "stage1_sec": 3.5469223230000466,
+          "stage2_sec": 0.16760105399998793,
+          "total_sec": 3.7145233770000345,
+          "a_calls_total": 66,
+          "ah_calls_total": 75,
+          "fft_normal_calls": 66,
+          "gram_normal_calls": 30,
+          "svd_calls": 36
+        }
+      },
+      "mechanistic": {
+        "myo_2d_pixels": 633,
+        "gt_myo_harmonic_energy_frac": {
+          "1": 0.711051886502653,
+          "2": 0.1275131578551804,
+          "3": 0.060895343077287244,
+          "4": 0.03677178683801534,
+          "5": 0.02223533210362665,
+          "6": 0.01299418983364597,
+          "7": 0.009037949736818329,
+          "8": 0.005723302332159013,
+          "9": 0.004618335958452885,
+          "10": 0.0032964708727805194,
+          "11": 0.0029996749345987863,
+          "12": 0.0028625699547819646
+        },
+        "gt_myo_low_k_frac": 0.8994603874351207,
+        "h_myo_weight_profile_by_k": [
+          0.001010003263861782,
+          0.002466185453713292,
+          0.012567841334692915,
+          0.027383511012242033,
+          0.04034736595119498,
+          0.09351552044825649,
+          0.10822390352035938,
+          0.14326934027080945,
+          0.16284136928023557,
+          0.21258993160809386,
+          0.21272724443137364,
+          0.20662347271473486,
+          0.21791552036035494,
+          0.21791552036035494,
+          0.20662347271473486,
+          0.21272724443137364,
+          0.21258993160809386,
+          0.16284136928023557,
+          0.14326934027080945,
+          0.10822390352035938,
+          0.09351552044825649,
+          0.04034736595119498,
+          0.027383511012242033,
+          0.012567841334692915,
+          0.002466185453713292
+        ],
+        "myo_energy_ratio_d_over_h": 1.4671692507738463,
+        "per_harmonic_myo_mse_H": {
+          "dc": 49.417493644396,
+          "low_k1_3": 190.9763488969356,
+          "high_k4plus": 185.87688803204253,
+          "total": 426.2707305733742
+        },
+        "per_harmonic_myo_mse_D": {
+          "dc": 53.40471427529245,
+          "low_k1_3": 275.83836372232264,
+          "high_k4plus": 211.98390093066666,
+          "total": 541.2269789282817
+        },
+        "parseval_rel_err": 2.1436675910372007e-08
+      }
+    },
+    "fs_0074_1_5T.h5": {
+      "file": "fs_0074_1_5T.h5",
+      "slice_idx": 6,
+      "excluded": false,
+      "has_noise_prescan": true,
+      "ky_support_frac": 1.0,
+      "h5_sha256": "dc95b3bac0506af8432e2408b06599c0a80a321ae38fe609526d6ec3fe5fae02",
+      "mask_sha256": "0527aca6a8a396b03acd718c59af8ce2948c956405cf371a808e0d9375deb978",
+      "shape": [
+        24,
+        144,
+        192,
+        19
+      ],
+      "accel": 12,
+      "r_eff": 12.0,
+      "mask_source": "none",
+      "myo_valid": false,
+      "myo_exclusion_reason": "invalid_nnunet_ref(myo_vox=1995,lv_eda=8.62,lv_esa=0.00)",
+      "roi": [
+        69,
+        119,
+        74,
+        142,
+        94,
+        108
+      ],
+      "scores": {
+        "F36": {
+          "sense_psnr_roi": 36.247406453534595,
+          "sense_hfen_roi": 0.187719980786875,
+          "sense_xt_ssim": 0.9448061237114304,
+          "complex_psnr_roi": 34.18097906353208,
+          "dynamic_complex_psnr_roi": 35.133108405489,
+          "heart_roi_rss_psnr": 35.88372055240963,
+          "valK": 0.4488946450537639,
+          "myo_rss_psnr": null,
+          "myo_rss_hfen": null
+        },
+        "F72": {
+          "sense_psnr_roi": 36.39398003382661,
+          "sense_hfen_roi": 0.17844971293055495,
+          "sense_xt_ssim": 0.933873540745094,
+          "complex_psnr_roi": 33.959517989988505,
+          "dynamic_complex_psnr_roi": 34.94548181987731,
+          "heart_roi_rss_psnr": 36.04545533703118,
+          "valK": 0.3868553388778337,
+          "myo_rss_psnr": null,
+          "myo_rss_hfen": null
+        },
+        "QT": {
+          "sense_psnr_roi": 36.83590639602465,
+          "sense_hfen_roi": 0.16912880136060138,
+          "sense_xt_ssim": 0.9479606396627325,
+          "complex_psnr_roi": 34.576061059757194,
+          "dynamic_complex_psnr_roi": 35.67007390390937,
+          "heart_roi_rss_psnr": 36.40008777407506,
+          "valK": 0.37489225420276223,
+          "myo_rss_psnr": null,
+          "myo_rss_hfen": null
+        },
+        "D": {
+          "sense_psnr_roi": 36.41842901887314,
+          "sense_hfen_roi": 0.19279275034027255,
+          "sense_xt_ssim": 0.945670502049259,
+          "complex_psnr_roi": 34.5583813420417,
+          "dynamic_complex_psnr_roi": 35.33789419474814,
+          "heart_roi_rss_psnr": 35.95893091281274,
+          "valK": 0.36290633966884456,
+          "myo_rss_psnr": null,
+          "myo_rss_hfen": null
+        },
+        "H": {
+          "sense_psnr_roi": 37.194522880279834,
+          "sense_hfen_roi": 0.16521641686966138,
+          "sense_xt_ssim": 0.9517311648730936,
+          "complex_psnr_roi": 35.098566378921944,
+          "dynamic_complex_psnr_roi": 35.986123450970624,
+          "heart_roi_rss_psnr": 36.64595496834768,
+          "valK": 0.35785159414461054,
+          "myo_rss_psnr": null,
+          "myo_rss_hfen": null
+        },
+        "H_space_only": {
+          "sense_psnr_roi": 36.403075093857574,
+          "sense_hfen_roi": 0.18054778421393589,
+          "sense_xt_ssim": 0.9464659282904436,
+          "complex_psnr_roi": 34.296179670529675,
+          "dynamic_complex_psnr_roi": 35.398434171509,
+          "heart_roi_rss_psnr": 35.9867450426262,
+          "valK": 0.37888608743629115,
+          "myo_rss_psnr": null,
+          "myo_rss_hfen": null
+        },
+        "H_time_only": {
+          "sense_psnr_roi": 36.555803242590756,
+          "sense_hfen_roi": 0.17653255414304198,
+          "sense_xt_ssim": 0.940396033456475,
+          "complex_psnr_roi": 34.0273195284688,
+          "dynamic_complex_psnr_roi": 35.1111454476608,
+          "heart_roi_rss_psnr": 36.204059352178284,
+          "valK": 0.41362609273090933,
+          "myo_rss_psnr": null,
+          "myo_rss_hfen": null
+        },
+        "PromptMR+": {
+          "output_type": "rss_magnitude_only",
+          "heart_roi_rss_psnr": 30.762436623374064,
+          "heart_roi_rss_ssim": 0.8454150860762933,
+          "heart_roi_rss_hfen": 0.34788446340782164,
+          "heart_roi_rss_xt_ssim": 0.9053901418280521,
+          "total_sec": 9.187450681999962
+        }
+      },
+      "costs": {
+        "F36": {
+          "iterations": 36,
+          "stage1_sec": 2.513560436999967,
+          "stage2_sec": 0.0,
+          "total_sec": 2.513560436999967,
+          "a_calls_total": 66,
+          "ah_calls_total": 74,
+          "fft_normal_calls": 66,
+          "gmap_a_calls": 30,
+          "gmap_ah_calls": 37,
+          "gmap_normal_calls": 30,
+          "gram_normal_calls": 0,
+          "svd_calls": 36,
+          "rel_step_change": 0.0034480254769523734,
+          "data_normal_residual": 0.011255126457333972
+        },
+        "F72": {
+          "iterations": 72,
+          "stage1_sec": 3.396632871999998,
+          "stage2_sec": 0.0,
+          "total_sec": 3.396632871999998,
+          "a_calls_total": 102,
+          "ah_calls_total": 110,
+          "fft_normal_calls": 102,
+          "gmap_a_calls": 30,
+          "gmap_ah_calls": 37,
+          "gmap_normal_calls": 30,
+          "gram_normal_calls": 0,
+          "svd_calls": 72,
+          "rel_step_change": 0.003539657020714778,
+          "data_normal_residual": 0.010913486318445577
+        },
+        "QT": {
+          "steps": 28,
+          "residual": 0.00017016300989780575,
+          "stage1_sec": 2.513560436999967,
+          "stage2_sec": 0.15844187100003637,
+          "total_sec": 2.6720023080000033,
+          "a_calls_total": 66,
+          "ah_calls_total": 75,
+          "fft_normal_calls": 66,
+          "gram_normal_calls": 30,
+          "svd_calls": 36
+        },
+        "D": {
+          "steps": 28,
+          "residual": 7.099761569406837e-05,
+          "stage1_sec": 2.513560436999967,
+          "stage2_sec": 0.2022032069999682,
+          "total_sec": 2.715763643999935,
+          "a_calls_total": 66,
+          "ah_calls_total": 75,
+          "fft_normal_calls": 66,
+          "gram_normal_calls": 30,
+          "svd_calls": 36
+        },
+        "H": {
+          "steps": 28,
+          "residual": 9.15897689992562e-05,
+          "stage1_sec": 2.513560436999967,
+          "stage2_sec": 0.1658639409999978,
+          "total_sec": 2.6794243779999647,
+          "a_calls_total": 66,
+          "ah_calls_total": 75,
+          "fft_normal_calls": 66,
+          "gram_normal_calls": 30,
+          "svd_calls": 36
+        },
+        "H_space_only": {
+          "steps": 28,
+          "residual": 0.0005772608565166593,
+          "stage1_sec": 2.513560436999967,
+          "stage2_sec": 0.16583328700005495,
+          "total_sec": 2.679393724000022,
+          "a_calls_total": 66,
+          "ah_calls_total": 75,
+          "fft_normal_calls": 66,
+          "gram_normal_calls": 30,
+          "svd_calls": 36
+        },
+        "H_time_only": {
+          "steps": 28,
+          "residual": 0.00021884668967686594,
+          "stage1_sec": 2.513560436999967,
+          "stage2_sec": 0.16609358200003044,
+          "total_sec": 2.6796540189999973,
+          "a_calls_total": 66,
+          "ah_calls_total": 75,
+          "fft_normal_calls": 66,
+          "gram_normal_calls": 30,
+          "svd_calls": 36
+        }
+      },
+      "mechanistic": null
+    },
+    "fs_0095_1_5T.h5": {
+      "file": "fs_0095_1_5T.h5",
+      "slice_idx": 3,
+      "excluded": false,
+      "has_noise_prescan": false,
+      "ky_support_frac": 1.0,
+      "h5_sha256": "05e5e1a0d8acadf32fded9406d74d6eebd65291512f6d9fcee12f89bf628e759",
+      "mask_sha256": "0d0e4db83d816411b4149c8d6d619f1819c4b67ed7005f9c8a6a7acfa90c49cd",
+      "shape": [
+        34,
+        176,
+        224,
+        28
+      ],
+      "accel": 12,
+      "r_eff": 11.733333333333334,
+      "mask_source": "nnunet_pseudo_label",
+      "myo_valid": true,
+      "myo_exclusion_reason": null,
+      "roi": [
+        65,
+        127,
+        61,
+        141,
+        96,
+        101
+      ],
+      "scores": {
+        "F36": {
+          "sense_psnr_roi": 33.449587000932006,
+          "sense_hfen_roi": 0.1251644905033254,
+          "sense_xt_ssim": 0.9122654109544247,
+          "complex_psnr_roi": 30.939175107610826,
+          "dynamic_complex_psnr_roi": 32.099969709647226,
+          "heart_roi_rss_psnr": 30.06864601969636,
+          "myo_sense_psnr": 32.105867427822986,
+          "myo_hfen": 0.208832859846316,
+          "myo_complex_psnr": 29.388383837247602,
+          "myo_dynamic_complex_psnr": 29.90864700246025,
+          "myo_curve_nrmse": 0.04925079438304508,
+          "myo_boundary_mag_rmse": 2.4593455059987415,
+          "myo_boundary_complex_rmse": 3.3503971032945605,
+          "myo_xt_ssim": 0.8932476885558082,
+          "valK": 0.5680095978889073,
+          "myo_rss_psnr": 30.860564165861135,
+          "myo_rss_hfen": 0.2114262863195219,
+          "clinical": {
+            "mean_dice_edes": 0.9693106764507798,
+            "lv_dice_edes": 0.9811102020863816,
+            "myo_dice_edes": 0.9532807410478744,
+            "rv_dice_edes": 0.9735410862180833,
+            "lv_myo_hd95_mm": 1.78571,
+            "lv_hd95_mm": 1.78571,
+            "myo_hd95_mm": 1.78571,
+            "rv_hd95_mm": 1.78571,
+            "abs_lv_fac_err_auto_pp": 3.4003792496275267,
+            "abs_lv_fac_err_oracle_pp": 3.4003792496275267
+          }
+        },
+        "F72": {
+          "sense_psnr_roi": 31.99528281313468,
+          "sense_hfen_roi": 0.15652124981486096,
+          "sense_xt_ssim": 0.8772846396641093,
+          "complex_psnr_roi": 29.427138852784132,
+          "dynamic_complex_psnr_roi": 30.654066307100464,
+          "heart_roi_rss_psnr": 29.56418693122927,
+          "myo_sense_psnr": 30.655789673363586,
+          "myo_hfen": 0.26819281875400136,
+          "myo_complex_psnr": 27.80022942515755,
+          "myo_dynamic_complex_psnr": 28.217133416057997,
+          "myo_curve_nrmse": 0.05838157837929904,
+          "myo_boundary_mag_rmse": 2.9051898392401254,
+          "myo_boundary_complex_rmse": 4.063216621975493,
+          "myo_xt_ssim": 0.8548019614733308,
+          "valK": 0.5180331389379618,
+          "myo_rss_psnr": 29.789389974423067,
+          "myo_rss_hfen": 0.2761377035489903,
+          "clinical": {
+            "mean_dice_edes": 0.9621759447128057,
+            "lv_dice_edes": 0.9838004245193321,
+            "myo_dice_edes": 0.9455501712880274,
+            "rv_dice_edes": 0.9571772383310577,
+            "lv_myo_hd95_mm": 1.8596765300465217,
+            "lv_hd95_mm": 1.78571,
+            "myo_hd95_mm": 1.9336430600930434,
+            "rv_hd95_mm": 2.678565,
+            "abs_lv_fac_err_auto_pp": 2.465799810375181,
+            "abs_lv_fac_err_oracle_pp": 2.465799810375181
+          }
+        },
+        "QT": {
+          "sense_psnr_roi": 34.22958898503667,
+          "sense_hfen_roi": 0.1039627125614794,
+          "sense_xt_ssim": 0.9260971766265415,
+          "complex_psnr_roi": 31.719076892393772,
+          "dynamic_complex_psnr_roi": 32.76433220825132,
+          "heart_roi_rss_psnr": 30.418199819604443,
+          "myo_sense_psnr": 32.65271463676012,
+          "myo_hfen": 0.1743535123966642,
+          "myo_complex_psnr": 30.17280119763612,
+          "myo_dynamic_complex_psnr": 30.957517039566437,
+          "myo_curve_nrmse": 0.05461868658502065,
+          "myo_boundary_mag_rmse": 2.3337987551990573,
+          "myo_boundary_complex_rmse": 3.074052336240818,
+          "myo_xt_ssim": 0.8856286626125561,
+          "valK": 0.5511327180480385,
+          "myo_rss_psnr": 31.24219647718984,
+          "myo_rss_hfen": 0.17478636281803728,
+          "clinical": {
+            "mean_dice_edes": 0.9651693641426684,
+            "lv_dice_edes": 0.9759594358189372,
+            "myo_dice_edes": 0.9467876690535859,
+            "rv_dice_edes": 0.9727609875554823,
+            "lv_myo_hd95_mm": 1.78571,
+            "lv_hd95_mm": 1.78571,
+            "myo_hd95_mm": 1.78571,
+            "rv_hd95_mm": 1.78571,
+            "abs_lv_fac_err_auto_pp": 4.067233300642904,
+            "abs_lv_fac_err_oracle_pp": 4.86502931740236
+          }
+        },
+        "D": {
+          "sense_psnr_roi": 33.623764926448445,
+          "sense_hfen_roi": 0.12394778116312995,
+          "sense_xt_ssim": 0.9126869528804106,
+          "complex_psnr_roi": 31.53705031073105,
+          "dynamic_complex_psnr_roi": 32.40950588873066,
+          "heart_roi_rss_psnr": 29.949896907826737,
+          "myo_sense_psnr": 32.242689335407285,
+          "myo_hfen": 0.22158752554505778,
+          "myo_complex_psnr": 30.253406681646506,
+          "myo_dynamic_complex_psnr": 30.633189735664814,
+          "myo_curve_nrmse": 0.05845139776040662,
+          "myo_boundary_mag_rmse": 2.543357306379246,
+          "myo_boundary_complex_rmse": 3.1608160781118047,
+          "myo_xt_ssim": 0.8990457298816771,
+          "valK": 0.5215277729019909,
+          "myo_rss_psnr": 31.025497100830165,
+          "myo_rss_hfen": 0.21943577574273496,
+          "clinical": {
+            "mean_dice_edes": 0.9542143206300416,
+            "lv_dice_edes": 0.9766215128285904,
+            "myo_dice_edes": 0.922218342192734,
+            "rv_dice_edes": 0.9638031068688003,
+            "lv_myo_hd95_mm": 1.78571,
+            "lv_hd95_mm": 1.78571,
+            "myo_hd95_mm": 1.78571,
+            "rv_hd95_mm": 1.78571,
+            "abs_lv_fac_err_auto_pp": 3.2511335503073724,
+            "abs_lv_fac_err_oracle_pp": 3.5490459403502825
+          }
+        },
+        "H": {
+          "sense_psnr_roi": 34.52625518099877,
+          "sense_hfen_roi": 0.10675525761871739,
+          "sense_xt_ssim": 0.925429876547238,
+          "complex_psnr_roi": 32.19781833297792,
+          "dynamic_complex_psnr_roi": 33.18135305136406,
+          "heart_roi_rss_psnr": 30.32655675369549,
+          "myo_sense_psnr": 33.320128022371904,
+          "myo_hfen": 0.177397182171078,
+          "myo_complex_psnr": 30.87940612661653,
+          "myo_dynamic_complex_psnr": 31.41174976744578,
+          "myo_curve_nrmse": 0.0448574013831937,
+          "myo_boundary_mag_rmse": 2.19872311439323,
+          "myo_boundary_complex_rmse": 2.867549925069468,
+          "myo_xt_ssim": 0.9128149565163092,
+          "valK": 0.520106904852305,
+          "myo_rss_psnr": 31.56953743759661,
+          "myo_rss_hfen": 0.17937590749290072,
+          "clinical": {
+            "mean_dice_edes": 0.9674087948134767,
+            "lv_dice_edes": 0.9796637966379664,
+            "myo_dice_edes": 0.9507154241831486,
+            "rv_dice_edes": 0.9718471636193156,
+            "lv_myo_hd95_mm": 1.78571,
+            "lv_hd95_mm": 1.78571,
+            "myo_hd95_mm": 1.78571,
+            "rv_hd95_mm": 1.78571,
+            "abs_lv_fac_err_auto_pp": 3.3097215437225174,
+            "abs_lv_fac_err_oracle_pp": 4.084321475625828
+          }
+        },
+        "H_space_only": {
+          "sense_psnr_roi": 33.07937251977114,
+          "sense_hfen_roi": 0.1357248193479025,
+          "sense_xt_ssim": 0.9065067690345262,
+          "complex_psnr_roi": 30.77781931998759,
+          "dynamic_complex_psnr_roi": 32.094626406922714,
+          "heart_roi_rss_psnr": 29.87120312387399,
+          "myo_sense_psnr": 31.927508923267727,
+          "myo_hfen": 0.22767751231730796,
+          "myo_complex_psnr": 29.4594717900282,
+          "myo_dynamic_complex_psnr": 29.844057423043495,
+          "myo_curve_nrmse": 0.0546912977063805,
+          "myo_boundary_mag_rmse": 2.5345329991190497,
+          "myo_boundary_complex_rmse": 3.339384241117952,
+          "myo_xt_ssim": 0.9159561317344656,
+          "valK": 0.535749347979777,
+          "myo_rss_psnr": 30.65599771515139,
+          "myo_rss_hfen": 0.22917767365428302,
+          "clinical": {
+            "mean_dice_edes": 0.9671616116079566,
+            "lv_dice_edes": 0.9828681956341531,
+            "myo_dice_edes": 0.9470552673697055,
+            "rv_dice_edes": 0.9715613718200113,
+            "lv_myo_hd95_mm": 1.78571,
+            "lv_hd95_mm": 1.78571,
+            "myo_hd95_mm": 1.78571,
+            "rv_hd95_mm": 1.78571,
+            "abs_lv_fac_err_auto_pp": 3.22402358142962,
+            "abs_lv_fac_err_oracle_pp": 3.418399495904225
+          }
+        },
+        "H_time_only": {
+          "sense_psnr_roi": 33.42119839509714,
+          "sense_hfen_roi": 0.11443100590228973,
+          "sense_xt_ssim": 0.9152693313565444,
+          "complex_psnr_roi": 30.73598163031313,
+          "dynamic_complex_psnr_roi": 31.84838589770567,
+          "heart_roi_rss_psnr": 30.2198676877121,
+          "myo_sense_psnr": 31.845649295556413,
+          "myo_hfen": 0.1872979910990897,
+          "myo_complex_psnr": 29.11265122058434,
+          "myo_dynamic_complex_psnr": 29.7416636659841,
+          "myo_curve_nrmse": 0.058128364635416346,
+          "myo_boundary_mag_rmse": 2.4771878669301164,
+          "myo_boundary_complex_rmse": 3.3977485971696115,
+          "myo_xt_ssim": 0.8627747916901909,
+          "valK": 0.5492904469923356,
+          "myo_rss_psnr": 30.84590706334039,
+          "myo_rss_hfen": 0.1893182491215516,
+          "clinical": {
+            "mean_dice_edes": 0.9744333776111209,
+            "lv_dice_edes": 0.9898400480062906,
+            "myo_dice_edes": 0.9583647195781688,
+            "rv_dice_edes": 0.9750953652489034,
+            "lv_myo_hd95_mm": 1.3392825,
+            "lv_hd95_mm": 0.892855,
+            "myo_hd95_mm": 1.78571,
+            "rv_hd95_mm": 1.78571,
+            "abs_lv_fac_err_auto_pp": 1.4412238325281734,
+            "abs_lv_fac_err_oracle_pp": 1.99886012050154
+          }
+        },
+        "PromptMR+": {
+          "output_type": "rss_magnitude_only",
+          "heart_roi_rss_psnr": 28.334878379940843,
+          "heart_roi_rss_ssim": 0.9129920440462899,
+          "heart_roi_rss_hfen": 0.17759971744300118,
+          "heart_roi_rss_xt_ssim": 0.895622960717852,
+          "myo_rss_psnr": 32.31786950479282,
+          "myo_rss_hfen": 0.1892580713897187,
+          "total_sec": 21.760074464000013,
+          "clinical": {
+            "mean_dice_edes": 0.9627553570591757,
+            "lv_dice_edes": 0.9740283956207879,
+            "myo_dice_edes": 0.9489145463050386,
+            "rv_dice_edes": 0.9653231292517006,
+            "lv_myo_hd95_mm": 1.78571,
+            "lv_hd95_mm": 1.78571,
+            "myo_hd95_mm": 1.78571,
+            "rv_hd95_mm": 1.78571,
+            "abs_lv_fac_err_auto_pp": 1.4231562592086675,
+            "abs_lv_fac_err_oracle_pp": 0.7212388177393478
+          }
+        }
+      },
+      "costs": {
+        "F36": {
+          "iterations": 36,
+          "stage1_sec": 7.994354835000024,
+          "stage2_sec": 0.0,
+          "total_sec": 7.994354835000024,
+          "a_calls_total": 66,
+          "ah_calls_total": 74,
+          "fft_normal_calls": 66,
+          "gmap_a_calls": 30,
+          "gmap_ah_calls": 37,
+          "gmap_normal_calls": 30,
+          "gram_normal_calls": 0,
+          "svd_calls": 36,
+          "rel_step_change": 0.004826871844890087,
+          "data_normal_residual": 0.022956046848514853
+        },
+        "F72": {
+          "iterations": 72,
+          "stage1_sec": 10.517103625000004,
+          "stage2_sec": 0.0,
+          "total_sec": 10.517103625000004,
+          "a_calls_total": 102,
+          "ah_calls_total": 110,
+          "fft_normal_calls": 102,
+          "gmap_a_calls": 30,
+          "gmap_ah_calls": 37,
+          "gmap_normal_calls": 30,
+          "gram_normal_calls": 0,
+          "svd_calls": 72,
+          "rel_step_change": 0.005123194778436658,
+          "data_normal_residual": 0.022677061668883853
+        },
+        "QT": {
+          "steps": 28,
+          "residual": 0.0002130550128640607,
+          "stage1_sec": 7.994354835000024,
+          "stage2_sec": 2.0665743940000425,
+          "total_sec": 10.060929229000067,
+          "a_calls_total": 96,
+          "ah_calls_total": 105,
+          "fft_normal_calls": 96,
+          "gram_normal_calls": 0,
+          "svd_calls": 36
+        },
+        "D": {
+          "steps": 28,
+          "residual": 0.00012122954649385065,
+          "stage1_sec": 7.994354835000024,
+          "stage2_sec": 2.176066911000021,
+          "total_sec": 10.170421746000045,
+          "a_calls_total": 96,
+          "ah_calls_total": 105,
+          "fft_normal_calls": 96,
+          "gram_normal_calls": 0,
+          "svd_calls": 36
+        },
+        "H": {
+          "steps": 28,
+          "residual": 0.00012281991075724363,
+          "stage1_sec": 7.994354835000024,
+          "stage2_sec": 2.081674220000025,
+          "total_sec": 10.076029055000049,
+          "a_calls_total": 96,
+          "ah_calls_total": 105,
+          "fft_normal_calls": 96,
+          "gram_normal_calls": 0,
+          "svd_calls": 36
+        },
+        "H_space_only": {
+          "steps": 28,
+          "residual": 0.0006641701911576092,
+          "stage1_sec": 7.994354835000024,
+          "stage2_sec": 2.0859164299999975,
+          "total_sec": 10.080271265000022,
+          "a_calls_total": 96,
+          "ah_calls_total": 105,
+          "fft_normal_calls": 96,
+          "gram_normal_calls": 0,
+          "svd_calls": 36
+        },
+        "H_time_only": {
+          "steps": 28,
+          "residual": 0.0002838699729181826,
+          "stage1_sec": 7.994354835000024,
+          "stage2_sec": 2.0808207649999417,
+          "total_sec": 10.075175599999966,
+          "a_calls_total": 96,
+          "ah_calls_total": 105,
+          "fft_normal_calls": 96,
+          "gram_normal_calls": 0,
+          "svd_calls": 36
+        }
+      },
+      "mechanistic": {
+        "myo_2d_pixels": 627,
+        "gt_myo_harmonic_energy_frac": {
+          "1": 0.641927378619388,
+          "2": 0.14411888110515275,
+          "3": 0.07942556588747253,
+          "4": 0.04507362682593967,
+          "5": 0.029196206223538686,
+          "6": 0.016665974775948642,
+          "7": 0.01266540258446361,
+          "8": 0.008960253471951504,
+          "9": 0.0056771616313168,
+          "10": 0.004381011385911321,
+          "11": 0.004027827202689564,
+          "12": 0.0032226211200636987,
+          "13": 0.003211454139008044,
+          "14": 0.0014466350271551964
+        },
+        "gt_myo_low_k_frac": 0.8654718256120132,
+        "h_myo_weight_profile_by_k": [
+          0.0019366728699773714,
+          0.003621247453422715,
+          0.011775911267270501,
+          0.01714554609173086,
+          0.05073041284525176,
+          0.05057716417903202,
+          0.07746764745390966,
+          0.07234131730610187,
+          0.17154225363935294,
+          0.20088490629286476,
+          0.226857584831342,
+          0.21569295181184295,
+          0.23718349585098703,
+          0.24392575589996396,
+          0.233838437502369,
+          0.24392575589996396,
+          0.23718349585098703,
+          0.21569295181184295,
+          0.226857584831342,
+          0.20088490629286476,
+          0.17154225363935294,
+          0.07234131730610187,
+          0.07746764745390966,
+          0.05057716417903202,
+          0.05073041284525176,
+          0.01714554609173086,
+          0.011775911267270501,
+          0.003621247453422715
+        ],
+        "myo_energy_ratio_d_over_h": 1.4996583592759518,
+        "per_harmonic_myo_mse_H": {
+          "dc": 24.010662713013154,
+          "low_k1_3": 95.42060389769028,
+          "high_k4plus": 123.49332672775314,
+          "total": 242.9245933384566
+        },
+        "per_harmonic_myo_mse_D": {
+          "dc": 22.734914199116034,
+          "low_k1_3": 134.5427223861098,
+          "high_k4plus": 133.33219905092764,
+          "total": 290.6098356361535
+        },
+        "parseval_rel_err": 9.512786729513829e-08
+      }
+    },
+    "fs_0146_0_55T.h5": {
+      "file": "fs_0146_0_55T.h5",
+      "slice_idx": 0,
+      "excluded": false,
+      "has_noise_prescan": false,
+      "ky_support_frac": 1.0,
+      "h5_sha256": "8d744fff81498962801509616a22229cbf8e790c15091ebc2cee1b507f0f886d",
+      "mask_sha256": "aaf476dd0b2ecd9f7b681d866bc2bde7d0ad2a85f78a190d768d4bb80fc55738",
+      "shape": [
+        15,
+        104,
+        192,
+        15
+      ],
+      "accel": 12,
+      "r_eff": 11.555555555555555,
+      "mask_source": "none",
+      "myo_valid": false,
+      "myo_exclusion_reason": "invalid_nnunet_ref(myo_vox=3144,lv_eda=22.18,lv_esa=0.00)",
+      "roi": [
+        20,
+        56,
+        64,
+        132,
+        38,
+        98
+      ],
+      "scores": {
+        "F36": {
+          "sense_psnr_roi": 25.585867263903577,
+          "sense_hfen_roi": 0.2783306002273269,
+          "sense_xt_ssim": 0.544023567019818,
+          "complex_psnr_roi": 22.839319286600087,
+          "dynamic_complex_psnr_roi": 24.701464683964936,
+          "heart_roi_rss_psnr": 25.69493053433097,
+          "valK": 0.6347411928002757,
+          "myo_rss_psnr": null,
+          "myo_rss_hfen": null
+        },
+        "F72": {
+          "sense_psnr_roi": 25.101701505394338,
+          "sense_hfen_roi": 0.2869717293639748,
+          "sense_xt_ssim": 0.5110471993090091,
+          "complex_psnr_roi": 22.2508213248094,
+          "dynamic_complex_psnr_roi": 24.08752884076982,
+          "heart_roi_rss_psnr": 25.283701027267416,
+          "valK": 0.6696040565457055,
+          "myo_rss_psnr": null,
+          "myo_rss_hfen": null
+        },
+        "QT": {
+          "sense_psnr_roi": 25.24764220073368,
+          "sense_hfen_roi": 0.26937969673259005,
+          "sense_xt_ssim": 0.5729558977686243,
+          "complex_psnr_roi": 22.38124858264987,
+          "dynamic_complex_psnr_roi": 24.726939001498458,
+          "heart_roi_rss_psnr": 25.500439060541837,
+          "valK": 0.7723602923218617,
+          "myo_rss_psnr": null,
+          "myo_rss_hfen": null
+        },
+        "D": {
+          "sense_psnr_roi": 25.955443360401308,
+          "sense_hfen_roi": 0.27597590744218276,
+          "sense_xt_ssim": 0.6007485711093653,
+          "complex_psnr_roi": 23.442082855924582,
+          "dynamic_complex_psnr_roi": 25.03661550088364,
+          "heart_roi_rss_psnr": 25.98450380724819,
+          "valK": 0.5906480635505718,
+          "myo_rss_psnr": null,
+          "myo_rss_hfen": null
+        },
+        "H": {
+          "sense_psnr_roi": 26.22837793915265,
+          "sense_hfen_roi": 0.2602658596786981,
+          "sense_xt_ssim": 0.6011972350767139,
+          "complex_psnr_roi": 23.54911768501686,
+          "dynamic_complex_psnr_roi": 25.22357267342068,
+          "heart_roi_rss_psnr": 26.251039841982994,
+          "valK": 0.591056313069986,
+          "myo_rss_psnr": null,
+          "myo_rss_hfen": null
+        },
+        "H_space_only": {
+          "sense_psnr_roi": 25.790310996075956,
+          "sense_hfen_roi": 0.2661033152771195,
+          "sense_xt_ssim": 0.5437469613965706,
+          "complex_psnr_roi": 23.14405539216187,
+          "dynamic_complex_psnr_roi": 24.942639975611883,
+          "heart_roi_rss_psnr": 25.94962205642396,
+          "valK": 0.5906094883021338,
+          "myo_rss_psnr": null,
+          "myo_rss_hfen": null
+        },
+        "H_time_only": {
+          "sense_psnr_roi": 24.8016754720314,
+          "sense_hfen_roi": 0.2789236764707382,
+          "sense_xt_ssim": 0.5573366265323472,
+          "complex_psnr_roi": 21.847181800519202,
+          "dynamic_complex_psnr_roi": 23.94885482370316,
+          "heart_roi_rss_psnr": 25.08074953036705,
+          "valK": 0.7601948804101863,
+          "myo_rss_psnr": null,
+          "myo_rss_hfen": null
+        },
+        "PromptMR+": {
+          "output_type": "rss_magnitude_only",
+          "heart_roi_rss_psnr": 26.1455076072642,
+          "heart_roi_rss_ssim": 0.8375053099618253,
+          "heart_roi_rss_hfen": 0.2532340588379098,
+          "heart_roi_rss_xt_ssim": 0.7095335609684341,
+          "total_sec": 5.349857411000016
+        }
+      },
+      "costs": {
+        "F36": {
+          "iterations": 36,
+          "stage1_sec": 0.8116550270000289,
+          "stage2_sec": 0.0,
+          "total_sec": 0.8116550270000289,
+          "a_calls_total": 66,
+          "ah_calls_total": 74,
+          "fft_normal_calls": 66,
+          "gmap_a_calls": 30,
+          "gmap_ah_calls": 37,
+          "gmap_normal_calls": 30,
+          "gram_normal_calls": 0,
+          "svd_calls": 36,
+          "rel_step_change": 0.00853736596171735,
+          "data_normal_residual": 0.026882865323904773
+        },
+        "F72": {
+          "iterations": 72,
+          "stage1_sec": 1.078261311999995,
+          "stage2_sec": 0.0,
+          "total_sec": 1.078261311999995,
+          "a_calls_total": 102,
+          "ah_calls_total": 110,
+          "fft_normal_calls": 102,
+          "gmap_a_calls": 30,
+          "gmap_ah_calls": 37,
+          "gmap_normal_calls": 30,
+          "gram_normal_calls": 0,
+          "svd_calls": 72,
+          "rel_step_change": 0.009070714982773153,
+          "data_normal_residual": 0.02626716290189495
+        },
+        "QT": {
+          "steps": 28,
+          "residual": 0.00100122787989676,
+          "stage1_sec": 0.8116550270000289,
+          "stage2_sec": 0.09690964200001417,
+          "total_sec": 0.9085646690000431,
+          "a_calls_total": 66,
+          "ah_calls_total": 75,
+          "fft_normal_calls": 66,
+          "gram_normal_calls": 30,
+          "svd_calls": 36
+        },
+        "D": {
+          "steps": 28,
+          "residual": 0.0001444630470359698,
+          "stage1_sec": 0.8116550270000289,
+          "stage2_sec": 0.10896412500005681,
+          "total_sec": 0.9206191520000857,
+          "a_calls_total": 66,
+          "ah_calls_total": 75,
+          "fft_normal_calls": 66,
+          "gram_normal_calls": 30,
+          "svd_calls": 36
+        },
+        "H": {
+          "steps": 28,
+          "residual": 0.0001424711663275957,
+          "stage1_sec": 0.8116550270000289,
+          "stage2_sec": 0.13188058599985197,
+          "total_sec": 0.9435356129998809,
+          "a_calls_total": 66,
+          "ah_calls_total": 75,
+          "fft_normal_calls": 66,
+          "gram_normal_calls": 30,
+          "svd_calls": 36
+        },
+        "H_space_only": {
+          "steps": 28,
+          "residual": 0.0007689493359066546,
+          "stage1_sec": 0.8116550270000289,
+          "stage2_sec": 0.13203522499986775,
+          "total_sec": 0.9436902519998966,
+          "a_calls_total": 66,
+          "ah_calls_total": 75,
+          "fft_normal_calls": 66,
+          "gram_normal_calls": 30,
+          "svd_calls": 36
+        },
+        "H_time_only": {
+          "steps": 28,
+          "residual": 0.0009051992674358189,
+          "stage1_sec": 0.8116550270000289,
+          "stage2_sec": 0.1318820459998733,
+          "total_sec": 0.9435370729999022,
+          "a_calls_total": 66,
+          "ah_calls_total": 75,
+          "fft_normal_calls": 66,
+          "gram_normal_calls": 30,
+          "svd_calls": 36
+        }
+      },
+      "mechanistic": null
+    },
+    "fs_0150_0_55T.h5": {
+      "file": "fs_0150_0_55T.h5",
+      "slice_idx": 0,
+      "excluded": false,
+      "has_noise_prescan": false,
+      "ky_support_frac": 1.0,
+      "h5_sha256": "3c117aca13dd07129102eab183fe986a4f168fcce9f25e29f788d51530dcf235",
+      "mask_sha256": "aaf476dd0b2ecd9f7b681d866bc2bde7d0ad2a85f78a190d768d4bb80fc55738",
+      "shape": [
+        15,
+        104,
+        192,
+        15
+      ],
+      "accel": 12,
+      "r_eff": 11.555555555555555,
+      "mask_source": "nnunet_pseudo_label",
+      "myo_valid": true,
+      "myo_exclusion_reason": null,
+      "roi": [
+        30,
+        66,
+        65,
+        133,
+        48,
+        99
+      ],
+      "scores": {
+        "F36": {
+          "sense_psnr_roi": 28.672418717390826,
+          "sense_hfen_roi": 0.2936467573909344,
+          "sense_xt_ssim": 0.8183873713204656,
+          "complex_psnr_roi": 26.01975622141021,
+          "dynamic_complex_psnr_roi": 28.368567592346167,
+          "heart_roi_rss_psnr": 28.656726496274292,
+          "myo_sense_psnr": 27.383498482133742,
+          "myo_hfen": 0.33625355659925554,
+          "myo_complex_psnr": 24.8352929733545,
+          "myo_dynamic_complex_psnr": 26.626224266886844,
+          "myo_curve_nrmse": 0.19976157840970774,
+          "myo_boundary_mag_rmse": 2.6856790864431073,
+          "myo_boundary_complex_rmse": 3.5079812596206197,
+          "myo_xt_ssim": 0.6975621070521968,
+          "valK": 0.6326490036525579,
+          "myo_rss_psnr": 28.422408086482427,
+          "myo_rss_hfen": 0.32493786592034396,
+          "clinical": {
+            "mean_dice_edes": 0.8483287040004468,
+            "lv_dice_edes": 0.935723886328725,
+            "myo_dice_edes": 0.8122599447993669,
+            "rv_dice_edes": 0.7970022808732486,
+            "lv_myo_hd95_mm": 4.3143928749488065,
+            "lv_hd95_mm": 4.743317874948807,
+            "myo_hd95_mm": 3.885467874948807,
+            "rv_hd95_mm": 11.458315,
+            "abs_lv_fac_err_auto_pp": 13.433380135300226,
+            "abs_lv_fac_err_oracle_pp": 9.305410783663412
+          }
+        },
+        "F72": {
+          "sense_psnr_roi": 28.384335210557275,
+          "sense_hfen_roi": 0.29450921339548775,
+          "sense_xt_ssim": 0.8197850662852071,
+          "complex_psnr_roi": 25.645989460378097,
+          "dynamic_complex_psnr_roi": 28.147708340184018,
+          "heart_roi_rss_psnr": 28.429529898651793,
+          "myo_sense_psnr": 27.045526236092343,
+          "myo_hfen": 0.33693700490044154,
+          "myo_complex_psnr": 24.43844077442212,
+          "myo_dynamic_complex_psnr": 26.313337431699367,
+          "myo_curve_nrmse": 0.20511151986986376,
+          "myo_boundary_mag_rmse": 2.7985966190186886,
+          "myo_boundary_complex_rmse": 3.666309214464644,
+          "myo_xt_ssim": 0.6721689438522872,
+          "valK": 0.6562383225669537,
+          "myo_rss_psnr": 28.05942562467437,
+          "myo_rss_hfen": 0.3251627099615538,
+          "clinical": {
+            "mean_dice_edes": 0.8186400670895537,
+            "lv_dice_edes": 0.8871367832906859,
+            "myo_dice_edes": 0.804170765296085,
+            "rv_dice_edes": 0.7646126526818906,
+            "lv_myo_hd95_mm": 5.283061976015908,
+            "lv_hd95_mm": 6.2139078749488075,
+            "myo_hd95_mm": 4.352216077083008,
+            "rv_hd95_mm": 12.49998,
+            "abs_lv_fac_err_auto_pp": 35.053002202933484,
+            "abs_lv_fac_err_oracle_pp": 3.7826438967445526
+          }
+        },
+        "QT": {
+          "sense_psnr_roi": 27.871154850449237,
+          "sense_hfen_roi": 0.30180169922456435,
+          "sense_xt_ssim": 0.7972311833815989,
+          "complex_psnr_roi": 25.176343856631767,
+          "dynamic_complex_psnr_roi": 28.186673164374746,
+          "heart_roi_rss_psnr": 28.09185971725734,
+          "myo_sense_psnr": 26.333808705642806,
+          "myo_hfen": 0.36284551440615204,
+          "myo_complex_psnr": 24.0415715145992,
+          "myo_dynamic_complex_psnr": 26.39279767079268,
+          "myo_curve_nrmse": 0.22799234847347763,
+          "myo_boundary_mag_rmse": 3.0651856139911513,
+          "myo_boundary_complex_rmse": 3.859884700138219,
+          "myo_xt_ssim": 0.6433034069671753,
+          "valK": 0.7649102717130516,
+          "myo_rss_psnr": 27.395874306630873,
+          "myo_rss_hfen": 0.34735670591493156,
+          "clinical": {
+            "mean_dice_edes": 0.661189605500372,
+            "lv_dice_edes": 0.7307953950811094,
+            "myo_dice_edes": 0.5917175292558023,
+            "rv_dice_edes": 0.6610558921642045,
+            "lv_myo_hd95_mm": 9.408649522017589,
+            "lv_hd95_mm": 8.347593624846422,
+            "myo_hd95_mm": 10.469705419188756,
+            "rv_hd95_mm": 19.627409142073304,
+            "abs_lv_fac_err_auto_pp": 32.273260239030705,
+            "abs_lv_fac_err_oracle_pp": 13.347346295323177
+          }
+        },
+        "D": {
+          "sense_psnr_roi": 28.76353850079985,
+          "sense_hfen_roi": 0.31644161863676534,
+          "sense_xt_ssim": 0.8365685923767119,
+          "complex_psnr_roi": 26.423330056244403,
+          "dynamic_complex_psnr_roi": 28.295028219870662,
+          "heart_roi_rss_psnr": 28.764907914043345,
+          "myo_sense_psnr": 26.993909725228782,
+          "myo_hfen": 0.40424560382516217,
+          "myo_complex_psnr": 25.067850474297938,
+          "myo_dynamic_complex_psnr": 26.30715473792455,
+          "myo_curve_nrmse": 0.23493967992240739,
+          "myo_boundary_mag_rmse": 2.8896252065554333,
+          "myo_boundary_complex_rmse": 3.5305656426634666,
+          "myo_xt_ssim": 0.7315473495455649,
+          "valK": 0.5923579009909036,
+          "myo_rss_psnr": 28.36464268345996,
+          "myo_rss_hfen": 0.38835740884376996,
+          "clinical": {
+            "mean_dice_edes": 0.6922906534241825,
+            "lv_dice_edes": 0.9205927051671732,
+            "myo_dice_edes": 0.8114516688984774,
+            "rv_dice_edes": 0.3448275862068966,
+            "lv_myo_hd95_mm": 3.43850181242321,
+            "lv_hd95_mm": 3.6042757498976132,
+            "myo_hd95_mm": 3.2727278749488065,
+            "rv_hd95_mm": 33.33332,
+            "abs_lv_fac_err_auto_pp": 12.14799170001482,
+            "abs_lv_fac_err_oracle_pp": 15.673632725655843
+          }
+        },
+        "H": {
+          "sense_psnr_roi": 29.131955440539393,
+          "sense_hfen_roi": 0.28710348923585116,
+          "sense_xt_ssim": 0.8490495540141276,
+          "complex_psnr_roi": 26.600242273362205,
+          "dynamic_complex_psnr_roi": 28.58111579962058,
+          "heart_roi_rss_psnr": 29.094075467941426,
+          "myo_sense_psnr": 27.50901977241559,
+          "myo_hfen": 0.35190095736190785,
+          "myo_complex_psnr": 25.298844677344853,
+          "myo_dynamic_complex_psnr": 26.671549825118625,
+          "myo_curve_nrmse": 0.21342623476526984,
+          "myo_boundary_mag_rmse": 2.688091345040953,
+          "myo_boundary_complex_rmse": 3.3732044127591685,
+          "myo_xt_ssim": 0.7329098888272102,
+          "valK": 0.5930226714463384,
+          "myo_rss_psnr": 28.772319533622127,
+          "myo_rss_hfen": 0.3356376732471704,
+          "clinical": {
+            "mean_dice_edes": 0.8729978242877383,
+            "lv_dice_edes": 0.9485456250989819,
+            "myo_dice_edes": 0.8638293670386097,
+            "rv_dice_edes": 0.8066184807256236,
+            "lv_myo_hd95_mm": 3.2727278749488065,
+            "lv_hd95_mm": 3.2727278749488065,
+            "myo_hd95_mm": 3.2727278749488065,
+            "rv_hd95_mm": 10.883398202134202,
+            "abs_lv_fac_err_auto_pp": 6.904401956425083,
+            "abs_lv_fac_err_oracle_pp": 10.289017341040463
+          }
+        },
+        "H_space_only": {
+          "sense_psnr_roi": 28.5495119887981,
+          "sense_hfen_roi": 0.29154345686096006,
+          "sense_xt_ssim": 0.8400797501675932,
+          "complex_psnr_roi": 26.10300125999096,
+          "dynamic_complex_psnr_roi": 28.309669931882517,
+          "heart_roi_rss_psnr": 28.755385541224715,
+          "myo_sense_psnr": 26.92282696268844,
+          "myo_hfen": 0.36098223404486257,
+          "myo_complex_psnr": 24.72025922955708,
+          "myo_dynamic_complex_psnr": 26.29299456793686,
+          "myo_curve_nrmse": 0.23948838747032267,
+          "myo_boundary_mag_rmse": 2.843186100912957,
+          "myo_boundary_complex_rmse": 3.5906996787888845,
+          "myo_xt_ssim": 0.7294976211543617,
+          "valK": 0.5848720787036894,
+          "myo_rss_psnr": 28.32898591868534,
+          "myo_rss_hfen": 0.3438671131397445,
+          "clinical": {
+            "mean_dice_edes": 0.8572935905242928,
+            "lv_dice_edes": 0.9454739843193158,
+            "myo_dice_edes": 0.8343930002192415,
+            "rv_dice_edes": 0.7920137870343209,
+            "lv_myo_hd95_mm": 3.2727278749488065,
+            "lv_hd95_mm": 3.2727278749488065,
+            "myo_hd95_mm": 3.2727278749488065,
+            "rv_hd95_mm": 12.499499822552707,
+            "abs_lv_fac_err_auto_pp": 4.4946248176759696,
+            "abs_lv_fac_err_oracle_pp": 10.725154412691545
+          }
+        },
+        "H_time_only": {
+          "sense_psnr_roi": 27.57312676615331,
+          "sense_hfen_roi": 0.3053384664981291,
+          "sense_xt_ssim": 0.7893491712861697,
+          "complex_psnr_roi": 24.83479184384475,
+          "dynamic_complex_psnr_roi": 27.687534236694358,
+          "heart_roi_rss_psnr": 27.825118649510546,
+          "myo_sense_psnr": 25.87548260994739,
+          "myo_hfen": 0.36841869141094385,
+          "myo_complex_psnr": 23.46346347494316,
+          "myo_dynamic_complex_psnr": 25.667576338129475,
+          "myo_curve_nrmse": 0.23516870041626337,
+          "myo_boundary_mag_rmse": 3.1869482330501793,
+          "myo_boundary_complex_rmse": 4.08438929915524,
+          "myo_xt_ssim": 0.5991710089818509,
+          "valK": 0.7558521845876784,
+          "myo_rss_psnr": 26.895052232104995,
+          "myo_rss_hfen": 0.3534478411205827,
+          "clinical": {
+            "mean_dice_edes": 0.2856131288594271,
+            "lv_dice_edes": 0.1306532663316583,
+            "myo_dice_edes": 0.2791907514450867,
+            "rv_dice_edes": 0.44699536880153623,
+            "lv_myo_hd95_mm": 39.130410368184435,
+            "lv_hd95_mm": 41.45109253841917,
+            "myo_hd95_mm": 36.8097281979497,
+            "rv_hd95_mm": 25.151390927320875,
+            "abs_lv_fac_err_auto_pp": 49.71098265895954,
+            "abs_lv_fac_err_oracle_pp": 49.71098265895954
+          }
+        },
+        "PromptMR+": {
+          "output_type": "rss_magnitude_only",
+          "heart_roi_rss_psnr": 27.707044330299095,
+          "heart_roi_rss_ssim": 0.8740976014083549,
+          "heart_roi_rss_hfen": 0.2845726379971486,
+          "heart_roi_rss_xt_ssim": 0.8794448664834764,
+          "myo_rss_psnr": 27.6727033258037,
+          "myo_rss_hfen": 0.28290986686153946,
+          "total_sec": 5.265078197999969,
+          "clinical": {
+            "mean_dice_edes": 0.910068156113828,
+            "lv_dice_edes": 0.9688825567464301,
+            "myo_dice_edes": 0.9253051401065842,
+            "rv_dice_edes": 0.8360167714884696,
+            "lv_myo_hd95_mm": 2.437193124999995,
+            "lv_hd95_mm": 2.512255,
+            "myo_hd95_mm": 2.3621312499999902,
+            "rv_hd95_mm": 8.271583263955247,
+            "abs_lv_fac_err_auto_pp": 3.1625805594312695,
+            "abs_lv_fac_err_oracle_pp": 3.1625805594312695
+          }
+        }
+      },
+      "costs": {
+        "F36": {
+          "iterations": 36,
+          "stage1_sec": 0.7581595330000255,
+          "stage2_sec": 0.0,
+          "total_sec": 0.7581595330000255,
+          "a_calls_total": 66,
+          "ah_calls_total": 74,
+          "fft_normal_calls": 66,
+          "gmap_a_calls": 30,
+          "gmap_ah_calls": 37,
+          "gmap_normal_calls": 30,
+          "gram_normal_calls": 0,
+          "svd_calls": 36,
+          "rel_step_change": 0.0069039932341061995,
+          "data_normal_residual": 0.025066383340354204
+        },
+        "F72": {
+          "iterations": 72,
+          "stage1_sec": 1.023915245000012,
+          "stage2_sec": 0.0,
+          "total_sec": 1.023915245000012,
+          "a_calls_total": 102,
+          "ah_calls_total": 110,
+          "fft_normal_calls": 102,
+          "gmap_a_calls": 30,
+          "gmap_ah_calls": 37,
+          "gmap_normal_calls": 30,
+          "gram_normal_calls": 0,
+          "svd_calls": 72,
+          "rel_step_change": 0.0075949692273653505,
+          "data_normal_residual": 0.02474974540621527
+        },
+        "QT": {
+          "steps": 28,
+          "residual": 0.0009045207989402115,
+          "stage1_sec": 0.7581595330000255,
+          "stage2_sec": 0.06396100899996782,
+          "total_sec": 0.8221205419999933,
+          "a_calls_total": 66,
+          "ah_calls_total": 75,
+          "fft_normal_calls": 66,
+          "gram_normal_calls": 30,
+          "svd_calls": 36
+        },
+        "D": {
+          "steps": 28,
+          "residual": 7.222201384138316e-05,
+          "stage1_sec": 0.7581595330000255,
+          "stage2_sec": 0.082974709000041,
+          "total_sec": 0.8411342420000665,
+          "a_calls_total": 66,
+          "ah_calls_total": 75,
+          "fft_normal_calls": 66,
+          "gram_normal_calls": 30,
+          "svd_calls": 36
+        },
+        "H": {
+          "steps": 28,
+          "residual": 8.117366814985871e-05,
+          "stage1_sec": 0.7581595330000255,
+          "stage2_sec": 0.06710491299998012,
+          "total_sec": 0.8252644460000056,
+          "a_calls_total": 66,
+          "ah_calls_total": 75,
+          "fft_normal_calls": 66,
+          "gram_normal_calls": 30,
+          "svd_calls": 36
+        },
+        "H_space_only": {
+          "steps": 28,
+          "residual": 0.0006755896611139178,
+          "stage1_sec": 0.7581595330000255,
+          "stage2_sec": 0.06772395299992695,
+          "total_sec": 0.8258834859999524,
+          "a_calls_total": 66,
+          "ah_calls_total": 75,
+          "fft_normal_calls": 66,
+          "gram_normal_calls": 30,
+          "svd_calls": 36
+        },
+        "H_time_only": {
+          "steps": 28,
+          "residual": 0.0007557591306976974,
+          "stage1_sec": 0.7581595330000255,
+          "stage2_sec": 0.06715795899992827,
+          "total_sec": 0.8253174919999537,
+          "a_calls_total": 66,
+          "ah_calls_total": 75,
+          "fft_normal_calls": 66,
+          "gram_normal_calls": 30,
+          "svd_calls": 36
+        }
+      },
+      "mechanistic": {
+        "myo_2d_pixels": 445,
+        "gt_myo_harmonic_energy_frac": {
+          "1": 0.6693561148776083,
+          "2": 0.13580871267654984,
+          "3": 0.08116623726024016,
+          "4": 0.04348674695352194,
+          "5": 0.028176047527917802,
+          "6": 0.022878468282472024,
+          "7": 0.01912767242169011
+        },
+        "gt_myo_low_k_frac": 0.8863310648143982,
+        "h_myo_weight_profile_by_k": [
+          0.004202841224902299,
+          0.027658510715386758,
+          0.11300012405564108,
+          0.13795128439793763,
+          0.20407480087256835,
+          0.24037372982234098,
+          0.25646958573815526,
+          0.27651839336652434,
+          0.27651839336652434,
+          0.25646958573815526,
+          0.24037372982234098,
+          0.20407480087256835,
+          0.13795128439793763,
+          0.11300012405564108,
+          0.027658510715386758
+        ],
+        "myo_energy_ratio_d_over_h": 1.5931147438265982,
+        "per_harmonic_myo_mse_H": {
+          "dc": 41.70104639636105,
+          "low_k1_3": 103.36301161801964,
+          "high_k4plus": 31.814514354792227,
+          "total": 176.8785723691729
+        },
+        "per_harmonic_myo_mse_D": {
+          "dc": 40.8827851972148,
+          "low_k1_3": 116.29483947428498,
+          "high_k4plus": 33.73354956512513,
+          "total": 190.91117423662493
+        },
+        "parseval_rel_err": 7.601969862621253e-08
+      }
+    }
+  },
+  "summaries": {
+    "R8x_vista": {
+      "prescan": {
+        "accel": 8,
+        "n_total": 7,
+        "n_valid_myo": 6,
+        "n_excluded_kspace": 0,
+        "n_excluded_myo": 1,
+        "underpowered": true,
+        "paired_H_minus": {
+          "D": {
+            "myo_sense_psnr": {
+              "n": 6,
+              "mean": 1.043070649527338,
+              "median": 0.9746417353093229,
+              "ci95": [
+                0.7276670067843263,
+                1.388738188714676
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_hfen": {
+              "n": 6,
+              "mean": -0.030233566494537418,
+              "median": -0.029528761241687004,
+              "ci95": [
+                -0.03654383841276199,
+                -0.024905858227902252
+              ],
+              "wins_pos": 0,
+              "wins_neg": 6
+            },
+            "myo_dynamic_complex_psnr": {
+              "n": 6,
+              "mean": 0.7929072476840323,
+              "median": 0.778539041117476,
+              "ci95": [
+                0.5415399492281262,
+                1.0707068028547617
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_xt_ssim": {
+              "n": 6,
+              "mean": 0.010170377883355489,
+              "median": 0.008765178162488507,
+              "ci95": [
+                0.004967740239865015,
+                0.016827953934851387
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_curve_nrmse": {
+              "n": 6,
+              "mean": -0.011115936620504675,
+              "median": -0.008954054423659565,
+              "ci95": [
+                -0.016348317053256706,
+                -0.007756588249989952
+              ],
+              "wins_pos": 0,
+              "wins_neg": 6
+            },
+            "valK": {
+              "n": 6,
+              "mean": -0.008270196132532113,
+              "median": -0.007602521444304566,
+              "ci95": [
+                -0.01094522076702581,
+                -0.005716052568076567
+              ],
+              "wins_pos": 0,
+              "wins_neg": 6
+            },
+            "sense_psnr_roi": {
+              "n": 6,
+              "mean": 1.065256448073279,
+              "median": 0.9330077905727308,
+              "ci95": [
+                0.7626229660645052,
+                1.486226398686495
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            }
+          },
+          "F72": {
+            "myo_sense_psnr": {
+              "n": 6,
+              "mean": 1.1685296740366173,
+              "median": 0.9162814439782991,
+              "ci95": [
+                0.6160879589016091,
+                1.8297353332683386
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_hfen": {
+              "n": 6,
+              "mean": -0.01374689849454952,
+              "median": -0.0025527240270991486,
+              "ci95": [
+                -0.03585241875582066,
+                0.002185372483404826
+              ],
+              "wins_pos": 2,
+              "wins_neg": 4
+            },
+            "myo_dynamic_complex_psnr": {
+              "n": 6,
+              "mean": 1.431012153413225,
+              "median": 1.191307699474418,
+              "ci95": [
+                0.8847472160880449,
+                2.167454168696551
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_xt_ssim": {
+              "n": 6,
+              "mean": 0.015002690350548686,
+              "median": 0.013172058778595452,
+              "ci95": [
+                0.006803365370908698,
+                0.024899247923924873
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_curve_nrmse": {
+              "n": 6,
+              "mean": -0.0002587672157141335,
+              "median": 0.003860083105513704,
+              "ci95": [
+                -0.007743497510489495,
+                0.00590131514399566
+              ],
+              "wins_pos": 4,
+              "wins_neg": 2
+            },
+            "valK": {
+              "n": 6,
+              "mean": -0.02122270551166804,
+              "median": -0.017381423106235222,
+              "ci95": [
+                -0.03671938198783414,
+                -0.006858915799188348
+              ],
+              "wins_pos": 1,
+              "wins_neg": 5
+            },
+            "sense_psnr_roi": {
+              "n": 6,
+              "mean": 1.8657028024970639,
+              "median": 1.7357284283362482,
+              "ci95": [
+                1.246311264047634,
+                2.548326760764722
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            }
+          },
+          "QT": {
+            "myo_sense_psnr": {
+              "n": 6,
+              "mean": 0.3726764131670019,
+              "median": 0.2827818500337038,
+              "ci95": [
+                0.220534596125173,
+                0.5303651535236943
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_hfen": {
+              "n": 6,
+              "mean": 5.016609766030078e-05,
+              "median": 0.0004431474685205744,
+              "ci95": [
+                -0.00447056837041114,
+                0.004570900565731742
+              ],
+              "wins_pos": 3,
+              "wins_neg": 3
+            },
+            "myo_dynamic_complex_psnr": {
+              "n": 6,
+              "mean": 0.28283763191909017,
+              "median": 0.1755817317572692,
+              "ci95": [
+                0.09440385927685793,
+                0.4867615527768798
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_xt_ssim": {
+              "n": 6,
+              "mean": 0.006803552926196869,
+              "median": 0.006093034516864992,
+              "ci95": [
+                0.005180240271643895,
+                0.008811021915074399
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_curve_nrmse": {
+              "n": 6,
+              "mean": -0.0024010698204007305,
+              "median": -0.002448005412344627,
+              "ci95": [
+                -0.004589179702400065,
+                -0.0001896148861039726
+              ],
+              "wins_pos": 2,
+              "wins_neg": 4
+            },
+            "valK": {
+              "n": 6,
+              "mean": -0.0075447488535307266,
+              "median": -0.007404704702971249,
+              "ci95": [
+                -0.01081344597048948,
+                -0.004149392861649716
+              ],
+              "wins_pos": 0,
+              "wins_neg": 6
+            },
+            "sense_psnr_roi": {
+              "n": 6,
+              "mean": 0.31813261882905525,
+              "median": 0.31286253333140834,
+              "ci95": [
+                0.18991553996142585,
+                0.43985462948789095
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            }
+          },
+          "F36": {
+            "myo_sense_psnr": {
+              "n": 6,
+              "mean": 0.508488694927569,
+              "median": 0.4610359118601579,
+              "ci95": [
+                0.28176930525476845,
+                0.7559942013531872
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_hfen": {
+              "n": 6,
+              "mean": -0.0024547121544446306,
+              "median": 0.0025529092475227028,
+              "ci95": [
+                -0.01060483311949978,
+                0.004124273452747458
+              ],
+              "wins_pos": 4,
+              "wins_neg": 2
+            },
+            "myo_dynamic_complex_psnr": {
+              "n": 6,
+              "mean": 0.6172530080560138,
+              "median": 0.6102429418077548,
+              "ci95": [
+                0.37171100576485,
+                0.8392967299255076
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_xt_ssim": {
+              "n": 6,
+              "mean": 0.009072165606702617,
+              "median": 0.007351178724881169,
+              "ci95": [
+                0.005116745454194031,
+                0.014286615184549803
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_curve_nrmse": {
+              "n": 6,
+              "mean": 0.0017689316091457346,
+              "median": 0.004482529582543512,
+              "ci95": [
+                -0.0036453494862999946,
+                0.004945223203097892
+              ],
+              "wins_pos": 5,
+              "wins_neg": 1
+            },
+            "valK": {
+              "n": 6,
+              "mean": -0.07628875947613488,
+              "median": -0.0655410723092957,
+              "ci95": [
+                -0.11579279554920381,
+                -0.04821465900595815
+              ],
+              "wins_pos": 0,
+              "wins_neg": 6
+            },
+            "sense_psnr_roi": {
+              "n": 6,
+              "mean": 0.8281037064579723,
+              "median": 0.9120480062813954,
+              "ci95": [
+                0.5833418156494,
+                1.0549585829380608
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            }
+          },
+          "H_space_only": {
+            "myo_sense_psnr": {
+              "n": 6,
+              "mean": 0.7610223837471466,
+              "median": 0.7136332760326347,
+              "ci95": [
+                0.3719301672780529,
+                1.2055785971144612
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_hfen": {
+              "n": 6,
+              "mean": -0.017630823116697836,
+              "median": -0.012991371415287806,
+              "ci95": [
+                -0.031218681316111774,
+                -0.008093757326381337
+              ],
+              "wins_pos": 0,
+              "wins_neg": 6
+            },
+            "myo_dynamic_complex_psnr": {
+              "n": 6,
+              "mean": 0.7832857097064098,
+              "median": 0.7251085376529218,
+              "ci95": [
+                0.43834199255091494,
+                1.2214683566211377
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_xt_ssim": {
+              "n": 6,
+              "mean": 0.007607924194054279,
+              "median": 0.0038255276715360442,
+              "ci95": [
+                0.0014558931730725422,
+                0.016314743200482762
+              ],
+              "wins_pos": 5,
+              "wins_neg": 1
+            },
+            "myo_curve_nrmse": {
+              "n": 6,
+              "mean": -0.007405300534074147,
+              "median": -0.0054855960215645545,
+              "ci95": [
+                -0.014141238727519783,
+                -0.0022040747205879494
+              ],
+              "wins_pos": 1,
+              "wins_neg": 5
+            },
+            "valK": {
+              "n": 6,
+              "mean": -0.04087652406452515,
+              "median": -0.043567803462763066,
+              "ci95": [
+                -0.0575474953403238,
+                -0.02399090330718585
+              ],
+              "wins_pos": 0,
+              "wins_neg": 6
+            },
+            "sense_psnr_roi": {
+              "n": 6,
+              "mean": 1.1977369933453292,
+              "median": 1.184061616921273,
+              "ci95": [
+                0.7658703279206497,
+                1.6471219616850068
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            }
+          },
+          "H_time_only": {
+            "myo_sense_psnr": {
+              "n": 6,
+              "mean": 1.4974011675062353,
+              "median": 1.4415619266868447,
+              "ci95": [
+                1.272865516517933,
+                1.731144553916259
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_hfen": {
+              "n": 6,
+              "mean": -0.02108180623630258,
+              "median": -0.022743683360840213,
+              "ci95": [
+                -0.028856306906295707,
+                -0.013046372652638291
+              ],
+              "wins_pos": 0,
+              "wins_neg": 6
+            },
+            "myo_dynamic_complex_psnr": {
+              "n": 6,
+              "mean": 1.7117149388043031,
+              "median": 1.7750240244414055,
+              "ci95": [
+                1.462068107135977,
+                1.9536696999044676
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_xt_ssim": {
+              "n": 6,
+              "mean": 0.023006490216452364,
+              "median": 0.023031842393819946,
+              "ci95": [
+                0.019332676941416865,
+                0.02684358316097844
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_curve_nrmse": {
+              "n": 6,
+              "mean": -0.009194580594333318,
+              "median": -0.0077403292300890145,
+              "ci95": [
+                -0.014942242392590054,
+                -0.004296643386805606
+              ],
+              "wins_pos": 0,
+              "wins_neg": 6
+            },
+            "valK": {
+              "n": 6,
+              "mean": -0.041772949883494254,
+              "median": -0.03826961314824326,
+              "ci95": [
+                -0.054135240001327134,
+                -0.03081729614635347
+              ],
+              "wins_pos": 0,
+              "wins_neg": 6
+            },
+            "sense_psnr_roi": {
+              "n": 6,
+              "mean": 1.3830252939190153,
+              "median": 1.334565941854347,
+              "ci95": [
+                1.213147523756831,
+                1.5660272673693878
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            }
+          }
+        },
+        "comparative_H_minus_PromptMR_plus_rss": {
+          "heart_roi_rss_psnr": {
+            "n": 6,
+            "mean": 1.0121645223573534,
+            "median": 1.174020586472615,
+            "ci95": [
+              -0.06634714842970861,
+              2.1804913321302477
+            ],
+            "wins_pos": 4,
+            "wins_neg": 2
+          },
+          "myo_rss_psnr": {
+            "n": 6,
+            "mean": 0.002549350352663756,
+            "median": -0.21463632475567707,
+            "ci95": [
+              -0.5000422383459634,
+              0.5753537641514596
+            ],
+            "wins_pos": 2,
+            "wins_neg": 4
+          },
+          "myo_rss_hfen": {
+            "n": 6,
+            "mean": -0.012433577465453843,
+            "median": -0.01514148689584352,
+            "ci95": [
+              -0.021764631598745147,
+              -0.001891879017001788
+            ],
+            "wins_pos": 1,
+            "wins_neg": 5
+          }
+        },
+        "mechanistic_summary": {
+          "mean_myo_energy_ratio_d_over_h": 1.3210943467012524,
+          "mean_gt_myo_low_k_frac": 0.8892906625854531,
+          "mean_low_k1_3_mse_ratio_H_over_D": 0.7837593461258447,
+          "mean_high_k4plus_mse_ratio_H_over_D": 0.8434030347175323,
+          "max_parseval_rel_err": 9.093132947429341e-08
+        },
+        "spearman_gain_vs_low_k": {
+          "rho": 0.6571428571428573,
+          "pvalue": 0.15617492711370237
+        },
+        "status": "inconclusive"
+      },
+      "fallback": {
+        "accel": 8,
+        "n_total": 8,
+        "n_valid_myo": 6,
+        "n_excluded_kspace": 0,
+        "n_excluded_myo": 2,
+        "underpowered": true,
+        "paired_H_minus": {
+          "D": {
+            "myo_sense_psnr": {
+              "n": 6,
+              "mean": 0.7932161633531797,
+              "median": 0.8411948475077402,
+              "ci95": [
+                0.6438418707199443,
+                0.9176306326051827
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_hfen": {
+              "n": 6,
+              "mean": -0.026811109469308675,
+              "median": -0.027890886570022394,
+              "ci95": [
+                -0.03460934339971699,
+                -0.0188218611896583
+              ],
+              "wins_pos": 0,
+              "wins_neg": 6
+            },
+            "myo_dynamic_complex_psnr": {
+              "n": 6,
+              "mean": 0.6475788334012199,
+              "median": 0.6681161463736096,
+              "ci95": [
+                0.5221384000226639,
+                0.7535848458299235
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_xt_ssim": {
+              "n": 6,
+              "mean": 0.0011801594316692514,
+              "median": 0.0038063558592102975,
+              "ci95": [
+                -0.005822064844778337,
+                0.005574275096661492
+              ],
+              "wins_pos": 5,
+              "wins_neg": 1
+            },
+            "myo_curve_nrmse": {
+              "n": 6,
+              "mean": -0.007611508009615544,
+              "median": -0.005577288044433134,
+              "ci95": [
+                -0.01273484584753932,
+                -0.004571211502336533
+              ],
+              "wins_pos": 0,
+              "wins_neg": 6
+            },
+            "valK": {
+              "n": 6,
+              "mean": -0.00790722030310991,
+              "median": -0.008741348125818282,
+              "ci95": [
+                -0.011861941893342961,
+                -0.003626636809002113
+              ],
+              "wins_pos": 0,
+              "wins_neg": 6
+            },
+            "sense_psnr_roi": {
+              "n": 6,
+              "mean": 0.4626097731094004,
+              "median": 0.4551783716761406,
+              "ci95": [
+                0.37509019388336046,
+                0.5610288542115676
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            }
+          },
+          "F72": {
+            "myo_sense_psnr": {
+              "n": 6,
+              "mean": 3.578721733737266,
+              "median": 3.761634414652134,
+              "ci95": [
+                2.1917682655641553,
+                4.906405494867919
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_hfen": {
+              "n": 6,
+              "mean": -0.13765184495119268,
+              "median": -0.14941574137256913,
+              "ci95": [
+                -0.20734822864414307,
+                -0.06412922930643096
+              ],
+              "wins_pos": 0,
+              "wins_neg": 6
+            },
+            "myo_dynamic_complex_psnr": {
+              "n": 6,
+              "mean": 3.920900671980742,
+              "median": 4.187069881512457,
+              "ci95": [
+                2.343880185962597,
+                5.388691397355216
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_xt_ssim": {
+              "n": 6,
+              "mean": 0.07153782667784075,
+              "median": 0.056816223957813605,
+              "ci95": [
+                0.042923274402140575,
+                0.10992209891904585
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_curve_nrmse": {
+              "n": 6,
+              "mean": -0.012261922990544153,
+              "median": -0.006995268209362214,
+              "ci95": [
+                -0.02187986803686015,
+                -0.002764765079434644
+              ],
+              "wins_pos": 1,
+              "wins_neg": 5
+            },
+            "valK": {
+              "n": 6,
+              "mean": -0.03281752412965041,
+              "median": -0.033072746546001286,
+              "ci95": [
+                -0.050311888641755696,
+                -0.01679984398633193
+              ],
+              "wins_pos": 0,
+              "wins_neg": 6
+            },
+            "sense_psnr_roi": {
+              "n": 6,
+              "mean": 4.8845679857911835,
+              "median": 5.310764228941036,
+              "ci95": [
+                3.054918882220973,
+                6.423440912788767
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            }
+          },
+          "QT": {
+            "myo_sense_psnr": {
+              "n": 6,
+              "mean": 0.2054020564865855,
+              "median": 0.169039971215053,
+              "ci95": [
+                -0.2806009373021361,
+                0.7251443462999229
+              ],
+              "wins_pos": 4,
+              "wins_neg": 2
+            },
+            "myo_hfen": {
+              "n": 6,
+              "mean": 0.007268360364427957,
+              "median": 0.004505933986512847,
+              "ci95": [
+                -0.005489355387712853,
+                0.02016703919964787
+              ],
+              "wins_pos": 4,
+              "wins_neg": 2
+            },
+            "myo_dynamic_complex_psnr": {
+              "n": 6,
+              "mean": 0.055166966489464286,
+              "median": 0.1760107780705411,
+              "ci95": [
+                -0.34331364322134067,
+                0.43213497224972386
+              ],
+              "wins_pos": 4,
+              "wins_neg": 2
+            },
+            "myo_xt_ssim": {
+              "n": 6,
+              "mean": 0.00965200544549196,
+              "median": 0.0015061767027728656,
+              "ci95": [
+                -0.005121342295824727,
+                0.02985293082705115
+              ],
+              "wins_pos": 4,
+              "wins_neg": 2
+            },
+            "myo_curve_nrmse": {
+              "n": 6,
+              "mean": -0.005291433559320615,
+              "median": -0.0024648821550626917,
+              "ci95": [
+                -0.012893010655621593,
+                0.0008056266877555501
+              ],
+              "wins_pos": 2,
+              "wins_neg": 4
+            },
+            "valK": {
+              "n": 6,
+              "mean": -0.017572799728632838,
+              "median": -0.011831827666681949,
+              "ci95": [
+                -0.0323992628763713,
+                -0.007410630276674231
+              ],
+              "wins_pos": 0,
+              "wins_neg": 6
+            },
+            "sense_psnr_roi": {
+              "n": 6,
+              "mean": -0.7206437024780966,
+              "median": -0.9987716554836439,
+              "ci95": [
+                -1.3427782177292589,
+                0.03250966187713544
+              ],
+              "wins_pos": 1,
+              "wins_neg": 5
+            }
+          },
+          "F36": {
+            "myo_sense_psnr": {
+              "n": 6,
+              "mean": 1.2363911899567892,
+              "median": 1.021651690615549,
+              "ci95": [
+                0.8666289003063946,
+                1.6847988571126369
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_hfen": {
+              "n": 6,
+              "mean": -0.027920833432005243,
+              "median": -0.018845345102768404,
+              "ci95": [
+                -0.04834619393655041,
+                -0.010666364116174068
+              ],
+              "wins_pos": 0,
+              "wins_neg": 6
+            },
+            "myo_dynamic_complex_psnr": {
+              "n": 6,
+              "mean": 1.3964296938466507,
+              "median": 1.275953208981326,
+              "ci95": [
+                0.9497462187201098,
+                1.870687696833814
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_xt_ssim": {
+              "n": 6,
+              "mean": 0.016994764548506014,
+              "median": 0.017251292978771038,
+              "ci95": [
+                0.009217843318708452,
+                0.025142446467535124
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_curve_nrmse": {
+              "n": 6,
+              "mean": 0.0006896264518429732,
+              "median": 0.0013279179625608588,
+              "ci95": [
+                -0.003007431915312146,
+                0.0036900432359096777
+              ],
+              "wins_pos": 4,
+              "wins_neg": 2
+            },
+            "valK": {
+              "n": 6,
+              "mean": -0.032292311585401835,
+              "median": -0.02546560759389621,
+              "ci95": [
+                -0.05272151820162621,
+                -0.016903811257611628
+              ],
+              "wins_pos": 0,
+              "wins_neg": 6
+            },
+            "sense_psnr_roi": {
+              "n": 6,
+              "mean": 2.00333642884727,
+              "median": 2.0492550654273884,
+              "ci95": [
+                1.3767235693260786,
+                2.582761216304744
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            }
+          },
+          "H_space_only": {
+            "myo_sense_psnr": {
+              "n": 6,
+              "mean": 2.3479271515836526,
+              "median": 2.7069808780253766,
+              "ci95": [
+                1.185400624769704,
+                3.387405826227898
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_hfen": {
+              "n": 6,
+              "mean": -0.07760944369015747,
+              "median": -0.08174761528479561,
+              "ci95": [
+                -0.11937252900954626,
+                -0.03471859646835735
+              ],
+              "wins_pos": 0,
+              "wins_neg": 6
+            },
+            "myo_dynamic_complex_psnr": {
+              "n": 6,
+              "mean": 2.53113311927342,
+              "median": 2.7173794778640374,
+              "ci95": [
+                1.3511660859428012,
+                3.6530476461968324
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_xt_ssim": {
+              "n": 6,
+              "mean": 0.033619234755190706,
+              "median": 0.026045535502615402,
+              "ci95": [
+                0.009578261541672942,
+                0.06366210187690496
+              ],
+              "wins_pos": 5,
+              "wins_neg": 1
+            },
+            "myo_curve_nrmse": {
+              "n": 6,
+              "mean": -0.00787139010989763,
+              "median": -0.003205681355764673,
+              "ci95": [
+                -0.014884748759983232,
+                -0.0015955269569462444
+              ],
+              "wins_pos": 1,
+              "wins_neg": 5
+            },
+            "valK": {
+              "n": 6,
+              "mean": -0.042065314501481266,
+              "median": -0.046424367985539755,
+              "ci95": [
+                -0.05738825274630496,
+                -0.022977419497397383
+              ],
+              "wins_pos": 0,
+              "wins_neg": 6
+            },
+            "sense_psnr_roi": {
+              "n": 6,
+              "mean": 3.3832328210816365,
+              "median": 3.6305831568228513,
+              "ci95": [
+                1.8931675095883282,
+                4.701314118624759
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            }
+          },
+          "H_time_only": {
+            "myo_sense_psnr": {
+              "n": 6,
+              "mean": 1.7323148926260394,
+              "median": 1.6982993890498115,
+              "ci95": [
+                1.615743864537767,
+                1.8547903822902327
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_hfen": {
+              "n": 6,
+              "mean": -0.025603760972215228,
+              "median": -0.028884601261772155,
+              "ci95": [
+                -0.031050970519213142,
+                -0.01902288514571886
+              ],
+              "wins_pos": 0,
+              "wins_neg": 6
+            },
+            "myo_dynamic_complex_psnr": {
+              "n": 6,
+              "mean": 1.8844895324620665,
+              "median": 1.8507242008461642,
+              "ci95": [
+                1.7592526660445806,
+                2.015864238348286
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_xt_ssim": {
+              "n": 6,
+              "mean": 0.03896148970219199,
+              "median": 0.02754670921868624,
+              "ci95": [
+                0.02164077655799859,
+                0.06586515450468335
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_curve_nrmse": {
+              "n": 6,
+              "mean": -0.008080639146682896,
+              "median": -0.005657722085994804,
+              "ci95": [
+                -0.013480086949050583,
+                -0.004237182727415888
+              ],
+              "wins_pos": 0,
+              "wins_neg": 6
+            },
+            "valK": {
+              "n": 6,
+              "mean": -0.042109801155044674,
+              "median": -0.04448700972404909,
+              "ci95": [
+                -0.049863467359269394,
+                -0.03370621346891716
+              ],
+              "wins_pos": 0,
+              "wins_neg": 6
+            },
+            "sense_psnr_roi": {
+              "n": 6,
+              "mean": 1.2723006006746587,
+              "median": 1.2486040065901278,
+              "ci95": [
+                1.1525656069482961,
+                1.405068643222543
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            }
+          }
+        },
+        "comparative_H_minus_PromptMR_plus_rss": {
+          "heart_roi_rss_psnr": {
+            "n": 6,
+            "mean": -0.48857069240506945,
+            "median": -0.15173312809111827,
+            "ci95": [
+              -1.5178241962065417,
+              0.17692565975416072
+            ],
+            "wins_pos": 2,
+            "wins_neg": 4
+          },
+          "myo_rss_psnr": {
+            "n": 6,
+            "mean": 0.8072329034753926,
+            "median": 0.44511702353004523,
+            "ci95": [
+              -0.5596994628830743,
+              2.3273746061513534
+            ],
+            "wins_pos": 3,
+            "wins_neg": 3
+          },
+          "myo_rss_hfen": {
+            "n": 6,
+            "mean": -0.0002582040668688279,
+            "median": 0.006758795547257682,
+            "ci95": [
+              -0.03980821667858459,
+              0.037913607516799744
+            ],
+            "wins_pos": 4,
+            "wins_neg": 2
+          }
+        },
+        "mechanistic_summary": {
+          "mean_myo_energy_ratio_d_over_h": 1.288651292015394,
+          "mean_gt_myo_low_k_frac": 0.8741255760624419,
+          "mean_low_k1_3_mse_ratio_H_over_D": 0.7827984602004227,
+          "mean_high_k4plus_mse_ratio_H_over_D": 0.8847611708179474,
+          "max_parseval_rel_err": 8.396956194864676e-08
+        },
+        "spearman_gain_vs_low_k": {
+          "rho": -0.5428571428571429,
+          "pvalue": 0.26570262390670557
+        },
+        "status": "exploratory"
+      },
+      "pooled": {
+        "accel": 8,
+        "n_total": 15,
+        "n_valid_myo": 12,
+        "n_excluded_kspace": 0,
+        "n_excluded_myo": 3,
+        "underpowered": false,
+        "paired_H_minus": {
+          "D": {
+            "myo_sense_psnr": {
+              "n": 12,
+              "mean": 0.9181434064402589,
+              "median": 0.8645808011276515,
+              "ci95": [
+                0.7382794168144569,
+                1.1248637852205943
+              ],
+              "wins_pos": 12,
+              "wins_neg": 0
+            },
+            "myo_hfen": {
+              "n": 12,
+              "mean": -0.02852233798192304,
+              "median": -0.029528761241687004,
+              "ci95": [
+                -0.03359376258152151,
+                -0.023546818423901064
+              ],
+              "wins_pos": 0,
+              "wins_neg": 12
+            },
+            "myo_dynamic_complex_psnr": {
+              "n": 12,
+              "mean": 0.7202430405426261,
+              "median": 0.6758856433553255,
+              "ci95": [
+                0.5746724619931861,
+                0.8758578715470909
+              ],
+              "wins_pos": 12,
+              "wins_neg": 0
+            },
+            "myo_xt_ssim": {
+              "n": 12,
+              "mean": 0.005675268657512371,
+              "median": 0.0048559594074101264,
+              "ci95": [
+                0.0006397941058653352,
+                0.010755498529261406
+              ],
+              "wins_pos": 11,
+              "wins_neg": 1
+            },
+            "myo_curve_nrmse": {
+              "n": 12,
+              "mean": -0.00936372231506011,
+              "median": -0.007216492000523735,
+              "ci95": [
+                -0.013126803045258833,
+                -0.0063711872598791975
+              ],
+              "wins_pos": 0,
+              "wins_neg": 12
+            },
+            "valK": {
+              "n": 12,
+              "mean": -0.008088708217821011,
+              "median": -0.007602521444304566,
+              "ci95": [
+                -0.010581122486415177,
+                -0.00561205646816044
+              ],
+              "wins_pos": 0,
+              "wins_neg": 12
+            },
+            "sense_psnr_roi": {
+              "n": 12,
+              "mean": 0.7639331105913397,
+              "median": 0.6424551798319023,
+              "ci95": [
+                0.5455899451890646,
+                1.0517338148204414
+              ],
+              "wins_pos": 12,
+              "wins_neg": 0
+            }
+          },
+          "F72": {
+            "myo_sense_psnr": {
+              "n": 12,
+              "mean": 2.3736257038869417,
+              "median": 1.7846440705724582,
+              "ci95": [
+                1.4146833471748648,
+                3.416266996471779
+              ],
+              "wins_pos": 12,
+              "wins_neg": 0
+            },
+            "myo_hfen": {
+              "n": 12,
+              "mean": -0.0756993717228711,
+              "median": -0.030444907658575604,
+              "ci95": [
+                -0.12958275810313888,
+                -0.027895315359947145
+              ],
+              "wins_pos": 2,
+              "wins_neg": 10
+            },
+            "myo_dynamic_complex_psnr": {
+              "n": 12,
+              "mean": 2.6759564126969835,
+              "median": 1.8980602941127618,
+              "ci95": [
+                1.6551643550155486,
+                3.7958925680807445
+              ],
+              "wins_pos": 12,
+              "wins_neg": 0
+            },
+            "myo_xt_ssim": {
+              "n": 12,
+              "mean": 0.04327025851419472,
+              "median": 0.03575124147702008,
+              "ci95": [
+                0.022632968514896063,
+                0.06989211273154187
+              ],
+              "wins_pos": 12,
+              "wins_neg": 0
+            },
+            "myo_curve_nrmse": {
+              "n": 12,
+              "mean": -0.006260345103129144,
+              "median": -0.0030394408473671114,
+              "ci95": [
+                -0.01351361374804289,
+                0.00024591750277613573
+              ],
+              "wins_pos": 5,
+              "wins_neg": 7
+            },
+            "valK": {
+              "n": 12,
+              "mean": -0.027020114820659222,
+              "median": -0.021579501642003313,
+              "ci95": [
+                -0.038951120167809286,
+                -0.015470890677269297
+              ],
+              "wins_pos": 1,
+              "wins_neg": 11
+            },
+            "sense_psnr_roi": {
+              "n": 12,
+              "mean": 3.375135394144124,
+              "median": 2.8489935224854968,
+              "ci95": [
+                2.178078227751597,
+                4.654524147450176
+              ],
+              "wins_pos": 12,
+              "wins_neg": 0
+            }
+          },
+          "QT": {
+            "myo_sense_psnr": {
+              "n": 12,
+              "mean": 0.28903923482679367,
+              "median": 0.23583168217572847,
+              "ci95": [
+                0.01928102982874787,
+                0.5586892864156304
+              ],
+              "wins_pos": 10,
+              "wins_neg": 2
+            },
+            "myo_hfen": {
+              "n": 12,
+              "mean": 0.003659263231044129,
+              "median": 0.002230174288982645,
+              "ci95": [
+                -0.003071032103244569,
+                0.01100970105057508
+              ],
+              "wins_pos": 7,
+              "wins_neg": 5
+            },
+            "myo_dynamic_complex_psnr": {
+              "n": 12,
+              "mean": 0.16900229920427723,
+              "median": 0.1755817317572692,
+              "ci95": [
+                -0.0689740083257506,
+                0.38521133184351675
+              ],
+              "wins_pos": 10,
+              "wins_neg": 2
+            },
+            "myo_xt_ssim": {
+              "n": 12,
+              "mean": 0.008227779185844414,
+              "median": 0.00555912914630835,
+              "ci95": [
+                0.0005625681024826706,
+                0.018006374303037198
+              ],
+              "wins_pos": 10,
+              "wins_neg": 2
+            },
+            "myo_curve_nrmse": {
+              "n": 12,
+              "mean": -0.0038462516898606727,
+              "median": -0.002448005412344627,
+              "ci95": [
+                -0.008022241500596846,
+                -0.0005594106503114636
+              ],
+              "wins_pos": 4,
+              "wins_neg": 8
+            },
+            "valK": {
+              "n": 12,
+              "mean": -0.012558774291081784,
+              "median": -0.009275157373215298,
+              "ci95": [
+                -0.020827276610080908,
+                -0.006816724729472098
+              ],
+              "wins_pos": 0,
+              "wins_neg": 12
+            },
+            "sense_psnr_roi": {
+              "n": 12,
+              "mean": -0.20125554182452068,
+              "median": 0.13818464558962518,
+              "ci95": [
+                -0.6738221694454599,
+                0.23651298445224933
+              ],
+              "wins_pos": 7,
+              "wins_neg": 5
+            }
+          },
+          "F36": {
+            "myo_sense_psnr": {
+              "n": 12,
+              "mean": 0.872439942442179,
+              "median": 0.7786865701617014,
+              "ci95": [
+                0.5787953278492767,
+                1.1983988064528885
+              ],
+              "wins_pos": 12,
+              "wins_neg": 0
+            },
+            "myo_hfen": {
+              "n": 12,
+              "mean": -0.015187772793224938,
+              "median": -0.010808187729786298,
+              "ci95": [
+                -0.02870847913460053,
+                -0.003940607455518001
+              ],
+              "wins_pos": 4,
+              "wins_neg": 8
+            },
+            "myo_dynamic_complex_psnr": {
+              "n": 12,
+              "mean": 1.0068413509513323,
+              "median": 0.9554315088049208,
+              "ci95": [
+                0.6844851420948631,
+                1.3606293778475995
+              ],
+              "wins_pos": 12,
+              "wins_neg": 0
+            },
+            "myo_xt_ssim": {
+              "n": 12,
+              "mean": 0.013033465077604315,
+              "median": 0.009360699564405217,
+              "ci95": [
+                0.008163639082448972,
+                0.018380842667973782
+              ],
+              "wins_pos": 12,
+              "wins_neg": 0
+            },
+            "myo_curve_nrmse": {
+              "n": 12,
+              "mean": 0.001229279030494354,
+              "median": 0.003470504011999394,
+              "ci95": [
+                -0.0019767212553682616,
+                0.0038369628272957395
+              ],
+              "wins_pos": 9,
+              "wins_neg": 3
+            },
+            "valK": {
+              "n": 12,
+              "mean": -0.05429053553076837,
+              "median": -0.045366727961062725,
+              "ci95": [
+                -0.079934467620588,
+                -0.03384413804906552
+              ],
+              "wins_pos": 0,
+              "wins_neg": 12
+            },
+            "sense_psnr_roi": {
+              "n": 12,
+              "mean": 1.4157200676526214,
+              "median": 1.1284598353901387,
+              "ci95": [
+                0.9755703202167252,
+                1.8872458434158421
+              ],
+              "wins_pos": 12,
+              "wins_neg": 0
+            }
+          },
+          "H_space_only": {
+            "myo_sense_psnr": {
+              "n": 12,
+              "mean": 1.5544747676653996,
+              "median": 1.0574736810198182,
+              "ci95": [
+                0.8530491748724991,
+                2.3173767409123527
+              ],
+              "wins_pos": 12,
+              "wins_neg": 0
+            },
+            "myo_hfen": {
+              "n": 12,
+              "mean": -0.047620133403427654,
+              "median": -0.019941064424917138,
+              "ci95": [
+                -0.0772884979413733,
+                -0.02188534519937444
+              ],
+              "wins_pos": 0,
+              "wins_neg": 12
+            },
+            "myo_dynamic_complex_psnr": {
+              "n": 12,
+              "mean": 1.657209414489915,
+              "median": 1.0401811515662693,
+              "ci95": [
+                0.9204985469083712,
+                2.4800959603496295
+              ],
+              "wins_pos": 12,
+              "wins_neg": 0
+            },
+            "myo_xt_ssim": {
+              "n": 12,
+              "mean": 0.02061357947462249,
+              "median": 0.007094808203172542,
+              "ci95": [
+                0.007108328642233256,
+                0.038623103873255585
+              ],
+              "wins_pos": 10,
+              "wins_neg": 2
+            },
+            "myo_curve_nrmse": {
+              "n": 12,
+              "mean": -0.00763834532198589,
+              "median": -0.003205681355764673,
+              "ci95": [
+                -0.01234842912867503,
+                -0.003369095599648093
+              ],
+              "wins_pos": 2,
+              "wins_neg": 10
+            },
+            "valK": {
+              "n": 12,
+              "mean": -0.041470919283003206,
+              "median": -0.043567803462763066,
+              "ci95": [
+                -0.05275558301132979,
+                -0.0291805073364799
+              ],
+              "wins_pos": 0,
+              "wins_neg": 12
+            },
+            "sense_psnr_roi": {
+              "n": 12,
+              "mean": 2.2904849072134827,
+              "median": 1.7892977592925199,
+              "ci95": [
+                1.3705328080614392,
+                3.2743300152059676
+              ],
+              "wins_pos": 12,
+              "wins_neg": 0
+            }
+          },
+          "H_time_only": {
+            "myo_sense_psnr": {
+              "n": 12,
+              "mean": 1.6148580300661373,
+              "median": 1.676291333262128,
+              "ci95": [
+                1.4573066457200152,
+                1.7504195125179631
+              ],
+              "wins_pos": 12,
+              "wins_neg": 0
+            },
+            "myo_hfen": {
+              "n": 12,
+              "mean": -0.023342783604258902,
+              "median": -0.02585217667055513,
+              "ci95": [
+                -0.02828769431264111,
+                -0.01806058099365151
+              ],
+              "wins_pos": 0,
+              "wins_neg": 12
+            },
+            "myo_dynamic_complex_psnr": {
+              "n": 12,
+              "mean": 1.7981022356331848,
+              "median": 1.848416294780705,
+              "ci95": [
+                1.6448992736429062,
+                1.9369803538437096
+              ],
+              "wins_pos": 12,
+              "wins_neg": 0
+            },
+            "myo_xt_ssim": {
+              "n": 12,
+              "mean": 0.030983989959322177,
+              "median": 0.02521256498592722,
+              "ci95": [
+                0.021709726645757668,
+                0.045450792875776594
+              ],
+              "wins_pos": 12,
+              "wins_neg": 0
+            },
+            "myo_curve_nrmse": {
+              "n": 12,
+              "mean": -0.008637609870508108,
+              "median": -0.0063381623223868234,
+              "ci95": [
+                -0.012535229174073969,
+                -0.005352114323213125
+              ],
+              "wins_pos": 0,
+              "wins_neg": 12
+            },
+            "valK": {
+              "n": 12,
+              "mean": -0.041941375519269464,
+              "median": -0.04044420553203626,
+              "ci95": [
+                -0.049287182741779074,
+                -0.03491448003063918
+              ],
+              "wins_pos": 0,
+              "wins_neg": 12
+            },
+            "sense_psnr_roi": {
+              "n": 12,
+              "mean": 1.3276629472968369,
+              "median": 1.329568744957271,
+              "ci95": [
+                1.2182953544718211,
+                1.4475675832895811
+              ],
+              "wins_pos": 12,
+              "wins_neg": 0
+            }
+          }
+        },
+        "comparative_H_minus_PromptMR_plus_rss": {
+          "heart_roi_rss_psnr": {
+            "n": 12,
+            "mean": 0.26179691497614205,
+            "median": 0.10030764011440496,
+            "ci95": [
+              -0.5904113894393145,
+              1.1157205826230854
+            ],
+            "wins_pos": 6,
+            "wins_neg": 6
+          },
+          "myo_rss_psnr": {
+            "n": 12,
+            "mean": 0.4048911269140281,
+            "median": -0.21463632475567707,
+            "ci95": [
+              -0.34711824887675125,
+              1.258037304929823
+            ],
+            "wins_pos": 5,
+            "wins_neg": 7
+          },
+          "myo_rss_hfen": {
+            "n": 12,
+            "mean": -0.006345890766161336,
+            "median": -0.012737825442785455,
+            "ci95": [
+              -0.026285523104050787,
+              0.0153312539452605
+            ],
+            "wins_pos": 5,
+            "wins_neg": 7
+          }
+        },
+        "mechanistic_summary": {
+          "mean_myo_energy_ratio_d_over_h": 1.3048728193583237,
+          "mean_gt_myo_low_k_frac": 0.8817081193239473,
+          "mean_low_k1_3_mse_ratio_H_over_D": 0.7832789031631338,
+          "mean_high_k4plus_mse_ratio_H_over_D": 0.8640821027677396,
+          "max_parseval_rel_err": 9.093132947429341e-08
+        },
+        "spearman_gain_vs_low_k": {
+          "rho": 0.39860139860139865,
+          "pvalue": 0.19933549461780897
+        },
+        "status": "exploratory"
+      }
+    },
+    "R12x_vista": {
+      "prescan": {
+        "accel": 12,
+        "n_total": 7,
+        "n_valid_myo": 6,
+        "n_excluded_kspace": 0,
+        "n_excluded_myo": 1,
+        "underpowered": true,
+        "paired_H_minus": {
+          "D": {
+            "myo_sense_psnr": {
+              "n": 6,
+              "mean": 1.2254922676083577,
+              "median": 1.1916655894897943,
+              "ci95": [
+                1.0482053037719201,
+                1.4190243934165998
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_hfen": {
+              "n": 6,
+              "mean": -0.05704495894553253,
+              "median": -0.05699451702002306,
+              "ci95": [
+                -0.06704894020221092,
+                -0.04873718563157198
+              ],
+              "wins_pos": 0,
+              "wins_neg": 6
+            },
+            "myo_dynamic_complex_psnr": {
+              "n": 6,
+              "mean": 0.961239483189796,
+              "median": 0.8859676317215026,
+              "ci95": [
+                0.8109151744280219,
+                1.146403995435896
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_xt_ssim": {
+              "n": 6,
+              "mean": 0.016162405238042854,
+              "median": 0.013279833403222696,
+              "ci95": [
+                0.008686512853488296,
+                0.025679636375094128
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_curve_nrmse": {
+              "n": 6,
+              "mean": -0.025819512884079892,
+              "median": -0.02349512648904102,
+              "ci95": [
+                -0.031197782041799,
+                -0.020790215974472625
+              ],
+              "wins_pos": 0,
+              "wins_neg": 6
+            },
+            "valK": {
+              "n": 6,
+              "mean": -0.006665040374466515,
+              "median": -0.00513066140490967,
+              "ci95": [
+                -0.009894751917310771,
+                -0.004156039254358303
+              ],
+              "wins_pos": 0,
+              "wins_neg": 6
+            },
+            "sense_psnr_roi": {
+              "n": 6,
+              "mean": 1.1364346809202512,
+              "median": 1.0384039984692457,
+              "ci95": [
+                0.8884817301615762,
+                1.4799836461689326
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            }
+          },
+          "F72": {
+            "myo_sense_psnr": {
+              "n": 6,
+              "mean": 1.143239769261431,
+              "median": 1.1393028909445402,
+              "ci95": [
+                0.5252599289358256,
+                1.7293077791012088
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_hfen": {
+              "n": 6,
+              "mean": -0.012790327083631639,
+              "median": -0.0027325467831207234,
+              "ci95": [
+                -0.035125234350522956,
+                0.009036652982790152
+              ],
+              "wins_pos": 3,
+              "wins_neg": 3
+            },
+            "myo_dynamic_complex_psnr": {
+              "n": 6,
+              "mean": 1.6050774194679083,
+              "median": 1.6354694654656328,
+              "ci95": [
+                1.1044369361581303,
+                2.104593827591357
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_xt_ssim": {
+              "n": 6,
+              "mean": 0.02669968134038514,
+              "median": 0.02880883792871375,
+              "ci95": [
+                0.015142297054857756,
+                0.03546993136873019
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_curve_nrmse": {
+              "n": 6,
+              "mean": -0.009375395458085285,
+              "median": -0.003609778823588365,
+              "ci95": [
+                -0.027273255048389265,
+                0.004893786466022221
+              ],
+              "wins_pos": 3,
+              "wins_neg": 3
+            },
+            "valK": {
+              "n": 6,
+              "mean": -0.027983977582051584,
+              "median": -0.033345702039656644,
+              "ci95": [
+                -0.0435599561262685,
+                -0.00926422947765502
+              ],
+              "wins_pos": 1,
+              "wins_neg": 5
+            },
+            "sense_psnr_roi": {
+              "n": 6,
+              "mean": 1.2787370057696652,
+              "median": 1.3138224585481328,
+              "ci95": [
+                0.9779824270540457,
+                1.5977418410098447
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            }
+          },
+          "QT": {
+            "myo_sense_psnr": {
+              "n": 6,
+              "mean": 0.21988944414213663,
+              "median": 0.19726094938335237,
+              "ci95": [
+                0.01809102665943385,
+                0.4226046023204262
+              ],
+              "wins_pos": 5,
+              "wins_neg": 1
+            },
+            "myo_hfen": {
+              "n": 6,
+              "mean": 0.00036416003630056665,
+              "median": 0.00029529901603449205,
+              "ci95": [
+                -0.004377797500068822,
+                0.0049770624136595
+              ],
+              "wins_pos": 3,
+              "wins_neg": 3
+            },
+            "myo_dynamic_complex_psnr": {
+              "n": 6,
+              "mean": 0.17111755236745907,
+              "median": 0.17644808642331178,
+              "ci95": [
+                0.007103968848295376,
+                0.33996274380796737
+              ],
+              "wins_pos": 5,
+              "wins_neg": 1
+            },
+            "myo_xt_ssim": {
+              "n": 6,
+              "mean": 0.010286589398867027,
+              "median": 0.012043304458920878,
+              "ci95": [
+                0.005890460946414359,
+                0.0144562679361084
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_curve_nrmse": {
+              "n": 6,
+              "mean": -0.0011111235695847159,
+              "median": -0.0017797011393579781,
+              "ci95": [
+                -0.004838145008181948,
+                0.0029697294457290643
+              ],
+              "wins_pos": 3,
+              "wins_neg": 3
+            },
+            "valK": {
+              "n": 6,
+              "mean": -0.022383575239206616,
+              "median": -0.01853547863513394,
+              "ci95": [
+                -0.028718427224127818,
+                -0.016892256801469847
+              ],
+              "wins_pos": 0,
+              "wins_neg": 6
+            },
+            "sense_psnr_roi": {
+              "n": 6,
+              "mean": 0.15752951174377886,
+              "median": 0.15100941675829915,
+              "ci95": [
+                0.032313254013754164,
+                0.2940547017093387
+              ],
+              "wins_pos": 5,
+              "wins_neg": 1
+            }
+          },
+          "F36": {
+            "myo_sense_psnr": {
+              "n": 6,
+              "mean": 0.9552928963580515,
+              "median": 1.0014813298551744,
+              "ci95": [
+                0.5492384691825171,
+                1.3536822386174805
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_hfen": {
+              "n": 6,
+              "mean": -0.029718185809428182,
+              "median": -0.02832313809949527,
+              "ci95": [
+                -0.03971923815786658,
+                -0.021611626329827327
+              ],
+              "wins_pos": 0,
+              "wins_neg": 6
+            },
+            "myo_dynamic_complex_psnr": {
+              "n": 6,
+              "mean": 1.031026281465221,
+              "median": 1.0908986663169813,
+              "ci95": [
+                0.5996758592500177,
+                1.4568204792788382
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_xt_ssim": {
+              "n": 6,
+              "mean": 0.019625670764446213,
+              "median": 0.022901895999389077,
+              "ci95": [
+                0.010793218598265134,
+                0.026582174417306054
+              ],
+              "wins_pos": 5,
+              "wins_neg": 1
+            },
+            "myo_curve_nrmse": {
+              "n": 6,
+              "mean": -0.016626732539006792,
+              "median": -0.014776044327753105,
+              "ci95": [
+                -0.02538459953056149,
+                -0.009226425233549234
+              ],
+              "wins_pos": 0,
+              "wins_neg": 6
+            },
+            "valK": {
+              "n": 6,
+              "mean": -0.1327360842827241,
+              "median": -0.14277471875345643,
+              "ci95": [
+                -0.1542030370474576,
+                -0.10273301269322994
+              ],
+              "wins_pos": 0,
+              "wins_neg": 6
+            },
+            "sense_psnr_roi": {
+              "n": 6,
+              "mean": 1.6043392046920004,
+              "median": 1.5183592754318695,
+              "ci95": [
+                1.2589196777077098,
+                1.9880518279842239
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            }
+          },
+          "H_space_only": {
+            "myo_sense_psnr": {
+              "n": 6,
+              "mean": 0.8955193748212036,
+              "median": 0.8886098127377959,
+              "ci95": [
+                0.33737856589893883,
+                1.4936243410641563
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_hfen": {
+              "n": 6,
+              "mean": -0.018484843808858193,
+              "median": -0.015948778988342696,
+              "ci95": [
+                -0.03050564657542224,
+                -0.006885806428721016
+              ],
+              "wins_pos": 1,
+              "wins_neg": 5
+            },
+            "myo_dynamic_complex_psnr": {
+              "n": 6,
+              "mean": 0.8277497572500524,
+              "median": 0.6235543359944042,
+              "ci95": [
+                0.3958140480096824,
+                1.259735720803878
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_xt_ssim": {
+              "n": 6,
+              "mean": 0.00559816919415231,
+              "median": 0.005791601784748579,
+              "ci95": [
+                0.0016723727225078089,
+                0.009283993843335947
+              ],
+              "wins_pos": 5,
+              "wins_neg": 1
+            },
+            "myo_curve_nrmse": {
+              "n": 6,
+              "mean": -0.01933409777776059,
+              "median": -0.01486813911669866,
+              "ci95": [
+                -0.03627865969537439,
+                -0.004911447194053481
+              ],
+              "wins_pos": 1,
+              "wins_neg": 5
+            },
+            "valK": {
+              "n": 6,
+              "mean": -0.02322477601622135,
+              "median": -0.01908544411897309,
+              "ci95": [
+                -0.031091452699604005,
+                -0.01663066298343187
+              ],
+              "wins_pos": 0,
+              "wins_neg": 6
+            },
+            "sense_psnr_roi": {
+              "n": 6,
+              "mean": 0.9792201335548972,
+              "median": 1.0031079820061741,
+              "ci95": [
+                0.6921960867374265,
+                1.2299770473446685
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            }
+          },
+          "H_time_only": {
+            "myo_sense_psnr": {
+              "n": 6,
+              "mean": 0.9556208090727191,
+              "median": 1.0242521365371697,
+              "ci95": [
+                0.756374200909703,
+                1.1059502950318472
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_hfen": {
+              "n": 6,
+              "mean": -0.015062304366136425,
+              "median": -0.016671184718206722,
+              "ci95": [
+                -0.024767369586985017,
+                -0.00497613211767603
+              ],
+              "wins_pos": 1,
+              "wins_neg": 5
+            },
+            "myo_dynamic_complex_psnr": {
+              "n": 6,
+              "mean": 1.0862195544220097,
+              "median": 1.1596453591094757,
+              "ci95": [
+                0.8793141529121454,
+                1.2660960293101795
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_xt_ssim": {
+              "n": 6,
+              "mean": 0.01942952849388378,
+              "median": 0.021403944052248103,
+              "ci95": [
+                0.013083180292954522,
+                0.024483061965879127
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_curve_nrmse": {
+              "n": 6,
+              "mean": -0.015895836690819214,
+              "median": -0.015544025254390428,
+              "ci95": [
+                -0.023482510577462187,
+                -0.008672739061473358
+              ],
+              "wins_pos": 0,
+              "wins_neg": 6
+            },
+            "valK": {
+              "n": 6,
+              "mean": -0.05482680753851039,
+              "median": -0.04322041349848585,
+              "ci95": [
+                -0.07291367672224129,
+                -0.03999803222098791
+              ],
+              "wins_pos": 0,
+              "wins_neg": 6
+            },
+            "sense_psnr_roi": {
+              "n": 6,
+              "mean": 0.8405928750977422,
+              "median": 0.7994398329199619,
+              "ci95": [
+                0.694412130488446,
+                1.0037327668630123
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            }
+          }
+        },
+        "comparative_H_minus_PromptMR_plus_rss": {
+          "heart_roi_rss_psnr": {
+            "n": 6,
+            "mean": 2.2843876206256284,
+            "median": 1.8274622617787042,
+            "ci95": [
+              1.383729358529303,
+              3.415436690232576
+            ],
+            "wins_pos": 6,
+            "wins_neg": 0
+          },
+          "myo_rss_psnr": {
+            "n": 6,
+            "mean": 0.9343631582971271,
+            "median": 0.5180556805325711,
+            "ci95": [
+              -0.25048001231187494,
+              2.5218907827848844
+            ],
+            "wins_pos": 4,
+            "wins_neg": 2
+          },
+          "myo_rss_hfen": {
+            "n": 6,
+            "mean": -0.005309242922993021,
+            "median": -0.007317200887384995,
+            "ci95": [
+              -0.03403142233844037,
+              0.02259003256080472
+            ],
+            "wins_pos": 2,
+            "wins_neg": 4
+          }
+        },
+        "mechanistic_summary": {
+          "mean_myo_energy_ratio_d_over_h": 1.398152752554623,
+          "mean_gt_myo_low_k_frac": 0.8892328045348575,
+          "mean_low_k1_3_mse_ratio_H_over_D": 0.7173492797755229,
+          "mean_high_k4plus_mse_ratio_H_over_D": 0.8842119301007427,
+          "max_parseval_rel_err": 1.2662512706331364e-07
+        },
+        "spearman_gain_vs_low_k": {
+          "rho": 0.7142857142857143,
+          "pvalue": 0.1107871720116617
+        },
+        "status": "secondary_only"
+      },
+      "fallback": {
+        "accel": 12,
+        "n_total": 8,
+        "n_valid_myo": 6,
+        "n_excluded_kspace": 0,
+        "n_excluded_myo": 2,
+        "underpowered": true,
+        "paired_H_minus": {
+          "D": {
+            "myo_sense_psnr": {
+              "n": 6,
+              "mean": 1.0167276408095998,
+              "median": 1.092835689132091,
+              "ci95": [
+                0.7967935704173973,
+                1.1877818069891422
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_hfen": {
+              "n": 6,
+              "mean": -0.04454030274468929,
+              "median": -0.0428691760314375,
+              "ci95": [
+                -0.05057295924866131,
+                -0.03895884102456328
+              ],
+              "wins_pos": 0,
+              "wins_neg": 6
+            },
+            "myo_dynamic_complex_psnr": {
+              "n": 6,
+              "mean": 0.7500603105051974,
+              "median": 0.7868239748090122,
+              "ci95": [
+                0.578460888301017,
+                0.8842911032268651
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_xt_ssim": {
+              "n": 6,
+              "mean": 0.00852977639133908,
+              "median": 0.008683703698641632,
+              "ci95": [
+                0.0046484876884556785,
+                0.01216196287202805
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_curve_nrmse": {
+              "n": 6,
+              "mean": -0.014358933551361959,
+              "median": -0.013753447572752427,
+              "ci95": [
+                -0.017508622478601608,
+                -0.012047451540948986
+              ],
+              "wins_pos": 0,
+              "wins_neg": 6
+            },
+            "valK": {
+              "n": 6,
+              "mean": -0.006658509743202645,
+              "median": -0.008151907834987787,
+              "ci95": [
+                -0.010228916738987607,
+                -0.0028505675387415774
+              ],
+              "wins_pos": 1,
+              "wins_neg": 5
+            },
+            "sense_psnr_roi": {
+              "n": 6,
+              "mean": 0.6458511371615744,
+              "median": 0.6668748265678524,
+              "ci95": [
+                0.5054448054546281,
+                0.7801739871692585
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            }
+          },
+          "F72": {
+            "myo_sense_psnr": {
+              "n": 6,
+              "mean": 2.680957622826537,
+              "median": 2.6978715904652475,
+              "ci95": [
+                1.6848779197207406,
+                3.533741303289067
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_hfen": {
+              "n": 6,
+              "mean": -0.0923844415926058,
+              "median": -0.1066598485064541,
+              "ci95": [
+                -0.12685630123897568,
+                -0.04553465421884779
+              ],
+              "wins_pos": 1,
+              "wins_neg": 5
+            },
+            "myo_dynamic_complex_psnr": {
+              "n": 6,
+              "mean": 2.9268383369525317,
+              "median": 3.228976512157759,
+              "ci95": [
+                1.7460368610274806,
+                3.8702393098183716
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_xt_ssim": {
+              "n": 6,
+              "mean": 0.06118487706675605,
+              "median": 0.0593769700089507,
+              "ci95": [
+                0.05206846805779266,
+                0.07052520404086299
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_curve_nrmse": {
+              "n": 6,
+              "mean": -0.01250990108483789,
+              "median": -0.010534547541948509,
+              "ci95": [
+                -0.02688139520769964,
+                0.0006672042772388441
+              ],
+              "wins_pos": 2,
+              "wins_neg": 4
+            },
+            "valK": {
+              "n": 6,
+              "mean": -0.045715866516093114,
+              "median": -0.048056622796562726,
+              "ci95": [
+                -0.06893180187408375,
+                -0.02210822923318374
+              ],
+              "wins_pos": 1,
+              "wins_neg": 5
+            },
+            "sense_psnr_roi": {
+              "n": 6,
+              "mean": 4.225879956253716,
+              "median": 4.679613921017278,
+              "ci95": [
+                2.5210633077762314,
+                5.799024406219604
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            }
+          },
+          "QT": {
+            "myo_sense_psnr": {
+              "n": 6,
+              "mean": 0.46421582446222054,
+              "median": 0.40557660830018705,
+              "ci95": [
+                0.1766685997925658,
+                0.8041489620146548
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_hfen": {
+              "n": 6,
+              "mean": -0.0021196628606326103,
+              "median": 0.00011371663892038864,
+              "ci95": [
+                -0.006703905020560415,
+                0.0020051336012970925
+              ],
+              "wins_pos": 3,
+              "wins_neg": 3
+            },
+            "myo_dynamic_complex_psnr": {
+              "n": 6,
+              "mean": 0.27382879289866935,
+              "median": 0.25093266685737703,
+              "ci95": [
+                0.17537740852010586,
+                0.3824385050367039
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_xt_ssim": {
+              "n": 6,
+              "mean": 0.024801193271575206,
+              "median": 0.00973237404159677,
+              "ci95": [
+                0.0074273366080221575,
+                0.052002884876328
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_curve_nrmse": {
+              "n": 6,
+              "mean": -0.0040364224708484,
+              "median": -0.002790400201418828,
+              "ci95": [
+                -0.00946932262362519,
+                0.0009477806557786107
+              ],
+              "wins_pos": 2,
+              "wins_neg": 4
+            },
+            "valK": {
+              "n": 6,
+              "mean": -0.044998698163924426,
+              "median": -0.022593316557752596,
+              "ci95": [
+                -0.09709117521936249,
+                -0.014194001297705585
+              ],
+              "wins_pos": 0,
+              "wins_neg": 6
+            },
+            "sense_psnr_roi": {
+              "n": 6,
+              "mean": -0.08540254624633192,
+              "median": -0.41072580428937755,
+              "ci95": [
+                -0.5530520864136221,
+                0.5149542859371566
+              ],
+              "wins_pos": 2,
+              "wins_neg": 4
+            }
+          },
+          "F36": {
+            "myo_sense_psnr": {
+              "n": 6,
+              "mean": 0.846792385884647,
+              "median": 1.0093089124583834,
+              "ci95": [
+                0.480385371131907,
+                1.1609050235130418
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_hfen": {
+              "n": 6,
+              "mean": -0.018994032500229668,
+              "median": -0.02310358437711829,
+              "ci95": [
+                -0.032539994999991356,
+                -0.002339409590879707
+              ],
+              "wins_pos": 1,
+              "wins_neg": 5
+            },
+            "myo_dynamic_complex_psnr": {
+              "n": 6,
+              "mean": 0.9115717565851634,
+              "median": 0.9001858243446925,
+              "ci95": [
+                0.5001355996663245,
+                1.2911849134627371
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_xt_ssim": {
+              "n": 6,
+              "mean": 0.02060884578029576,
+              "median": 0.019558300938184225,
+              "ci95": [
+                0.013820949024448081,
+                0.0278239310674356
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_curve_nrmse": {
+              "n": 6,
+              "mean": -0.001084512215127037,
+              "median": -0.0021276267059132936,
+              "ci95": [
+                -0.010692135572417555,
+                0.007712096107203219
+              ],
+              "wins_pos": 2,
+              "wins_neg": 4
+            },
+            "valK": {
+              "n": 6,
+              "mean": -0.06956997302396829,
+              "median": -0.0656255847606439,
+              "ci95": [
+                -0.09192410501866792,
+                -0.0510515366678219
+              ],
+              "wins_pos": 0,
+              "wins_neg": 6
+            },
+            "sense_psnr_roi": {
+              "n": 6,
+              "mean": 1.4870158513213727,
+              "median": 1.488331109111595,
+              "ci95": [
+                0.9809052405739394,
+                1.9658530318671044
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            }
+          },
+          "H_space_only": {
+            "myo_sense_psnr": {
+              "n": 6,
+              "mean": 2.1673304665671167,
+              "median": 2.458327132472977,
+              "ci95": [
+                1.3711160466943568,
+                2.855614586032798
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_hfen": {
+              "n": 6,
+              "mean": -0.07379676463806996,
+              "median": -0.0779842922000519,
+              "ci95": [
+                -0.10442045910558716,
+                -0.04230598670661334
+              ],
+              "wins_pos": 0,
+              "wins_neg": 6
+            },
+            "myo_dynamic_complex_psnr": {
+              "n": 6,
+              "mean": 2.1381065999682694,
+              "median": 2.3457572338894472,
+              "ci95": [
+                1.2742341013341314,
+                2.8527719222359043
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_xt_ssim": {
+              "n": 6,
+              "mean": 0.027505810670059323,
+              "median": 0.0385660363455651,
+              "ci95": [
+                0.011935932379700642,
+                0.04199434643015276
+              ],
+              "wins_pos": 5,
+              "wins_neg": 1
+            },
+            "myo_curve_nrmse": {
+              "n": 6,
+              "mean": -0.0198637425643778,
+              "median": -0.014742781011488876,
+              "ci95": [
+                -0.029555063204353374,
+                -0.012306390647412272
+              ],
+              "wins_pos": 0,
+              "wins_neg": 6
+            },
+            "valK": {
+              "n": 6,
+              "mean": -0.035731740935886484,
+              "median": -0.0405979185926586,
+              "ci95": [
+                -0.05543355887927909,
+                -0.01367763010521337
+              ],
+              "wins_pos": 1,
+              "wins_neg": 5
+            },
+            "sense_psnr_roi": {
+              "n": 6,
+              "mean": 3.3224352571980567,
+              "median": 3.744099706420794,
+              "ci95": [
+                1.8012287904739335,
+                4.720395241266208
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            }
+          },
+          "H_time_only": {
+            "myo_sense_psnr": {
+              "n": 6,
+              "mean": 1.6077273576142659,
+              "median": 1.6319146269172506,
+              "ci95": [
+                1.4666032030782148,
+                1.7385576631353388
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_hfen": {
+              "n": 6,
+              "mean": -0.03135183091622829,
+              "median": -0.03428130819401917,
+              "ci95": [
+                -0.04276823549265409,
+                -0.019428320254071377
+              ],
+              "wins_pos": 0,
+              "wins_neg": 6
+            },
+            "myo_dynamic_complex_psnr": {
+              "n": 6,
+              "mean": 1.7142528198045592,
+              "median": 1.7350737476972675,
+              "ci95": [
+                1.3882233774404231,
+                1.9883255620295646
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_xt_ssim": {
+              "n": 6,
+              "mean": 0.054194770704644124,
+              "median": 0.04262989838676756,
+              "ci95": [
+                0.03255194182024832,
+                0.08777150999833151
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            },
+            "myo_curve_nrmse": {
+              "n": 6,
+              "mean": -0.011909218583465641,
+              "median": -0.010895858938871777,
+              "ci95": [
+                -0.016204324566144027,
+                -0.00826331329595354
+              ],
+              "wins_pos": 0,
+              "wins_neg": 6
+            },
+            "valK": {
+              "n": 6,
+              "mean": -0.0673309076779507,
+              "median": -0.051207523917595726,
+              "ci95": [
+                -0.10824266109414708,
+                -0.04036596746380989
+              ],
+              "wins_pos": 0,
+              "wins_neg": 6
+            },
+            "sense_psnr_roi": {
+              "n": 6,
+              "mean": 1.390989454913764,
+              "median": 1.4355351619539043,
+              "ci95": [
+                1.2501163593106777,
+                1.5150132666283558
+              ],
+              "wins_pos": 6,
+              "wins_neg": 0
+            }
+          }
+        },
+        "comparative_H_minus_PromptMR_plus_rss": {
+          "heart_roi_rss_psnr": {
+            "n": 6,
+            "mean": 4.062358235087458,
+            "median": 4.755480369527318,
+            "ci95": [
+              2.6573584687581357,
+              5.40100853841425
+            ],
+            "wins_pos": 6,
+            "wins_neg": 0
+          },
+          "myo_rss_psnr": {
+            "n": 6,
+            "mean": 3.248756607032662,
+            "median": 3.6488015293276277,
+            "ci95": [
+              1.2735671534146131,
+              5.126230196003643
+            ],
+            "wins_pos": 5,
+            "wins_neg": 1
+          },
+          "myo_rss_hfen": {
+            "n": 6,
+            "mean": -0.08762741685979754,
+            "median": -0.04491353867540085,
+            "ci95": [
+              -0.19774124596063627,
+              -0.0006892987288626232
+            ],
+            "wins_pos": 1,
+            "wins_neg": 5
+          }
+        },
+        "mechanistic_summary": {
+          "mean_myo_energy_ratio_d_over_h": 1.3818333516002899,
+          "mean_gt_myo_low_k_frac": 0.8740029411685329,
+          "mean_low_k1_3_mse_ratio_H_over_D": 0.7637299368614329,
+          "mean_high_k4plus_mse_ratio_H_over_D": 0.9032750754009501,
+          "max_parseval_rel_err": 9.512786729513829e-08
+        },
+        "spearman_gain_vs_low_k": {
+          "rho": -0.4285714285714286,
+          "pvalue": 0.3965014577259474
+        },
+        "status": "secondary_only"
+      },
+      "pooled": {
+        "accel": 12,
+        "n_total": 15,
+        "n_valid_myo": 12,
+        "n_excluded_kspace": 0,
+        "n_excluded_myo": 3,
+        "underpowered": false,
+        "paired_H_minus": {
+          "D": {
+            "myo_sense_psnr": {
+              "n": 12,
+              "mean": 1.1211099542089789,
+              "median": 1.1460713846150092,
+              "ci95": [
+                0.9675873313326676,
+                1.265522015247362
+              ],
+              "wins_pos": 12,
+              "wins_neg": 0
+            },
+            "myo_hfen": {
+              "n": 12,
+              "mean": -0.05079263084511091,
+              "median": -0.04889165527039277,
+              "ci95": [
+                -0.05791240837491362,
+                -0.04472489854690872
+              ],
+              "wins_pos": 0,
+              "wins_neg": 12
+            },
+            "myo_dynamic_complex_psnr": {
+              "n": 12,
+              "mean": 0.8556498968474967,
+              "median": 0.8108467694630335,
+              "ci95": [
+                0.7241620511706905,
+                0.988744173274661
+              ],
+              "wins_pos": 12,
+              "wins_neg": 0
+            },
+            "myo_xt_ssim": {
+              "n": 12,
+              "mean": 0.012346090814690966,
+              "median": 0.0108834052251493,
+              "ci95": [
+                0.007817512378232163,
+                0.018077566625372715
+              ],
+              "wins_pos": 12,
+              "wins_neg": 0
+            },
+            "myo_curve_nrmse": {
+              "n": 12,
+              "mean": -0.020089223217720924,
+              "median": -0.01917603153110454,
+              "ci95": [
+                -0.024746209076687467,
+                -0.01597958596532717
+              ],
+              "wins_pos": 0,
+              "wins_neg": 12
+            },
+            "valK": {
+              "n": 12,
+              "mean": -0.00666177505883458,
+              "median": -0.007080647493434095,
+              "ci95": [
+                -0.009065468200625173,
+                -0.004270093497092387
+              ],
+              "wins_pos": 1,
+              "wins_neg": 11
+            },
+            "sense_psnr_roi": {
+              "n": 12,
+              "mean": 0.8911429090409128,
+              "median": 0.8261115079317616,
+              "ci95": [
+                0.6984945404704898,
+                1.1291946614439752
+              ],
+              "wins_pos": 12,
+              "wins_neg": 0
+            }
+          },
+          "F72": {
+            "myo_sense_psnr": {
+              "n": 12,
+              "mean": 1.9120986960439839,
+              "median": 2.013523443180098,
+              "ci95": [
+                1.2180292820844663,
+                2.615916973818139
+              ],
+              "wins_pos": 12,
+              "wins_neg": 0
+            },
+            "myo_hfen": {
+              "n": 12,
+              "mean": -0.05258738433811872,
+              "median": -0.05132157813422407,
+              "ci95": [
+                -0.0851928443303956,
+                -0.01989039795145532
+              ],
+              "wins_pos": 4,
+              "wins_neg": 8
+            },
+            "myo_dynamic_complex_psnr": {
+              "n": 12,
+              "mean": 2.26595787821022,
+              "median": 2.2358598956774642,
+              "ci95": [
+                1.5761079796431359,
+                2.965996860238584
+              ],
+              "wins_pos": 12,
+              "wins_neg": 0
+            },
+            "myo_xt_ssim": {
+              "n": 12,
+              "mean": 0.0439422792035706,
+              "median": 0.043876711904556887,
+              "ci95": [
+                0.031770595546000625,
+                0.05560839663679533
+              ],
+              "wins_pos": 12,
+              "wins_neg": 0
+            },
+            "myo_curve_nrmse": {
+              "n": 12,
+              "mean": -0.010942648271461589,
+              "median": -0.009597422550903636,
+              "ci95": [
+                -0.021889994634272603,
+                -0.0006186526842580806
+              ],
+              "wins_pos": 5,
+              "wins_neg": 7
+            },
+            "valK": {
+              "n": 12,
+              "mean": -0.03684992204907235,
+              "median": -0.03431610155557521,
+              "ci95": [
+                -0.052146100458209985,
+                -0.021482172470286713
+              ],
+              "wins_pos": 2,
+              "wins_neg": 10
+            },
+            "sense_psnr_roi": {
+              "n": 12,
+              "mean": 2.7523084810116907,
+              "median": 1.7092303905673845,
+              "ci95": [
+                1.6585419408388604,
+                3.9767912437364807
+              ],
+              "wins_pos": 12,
+              "wins_neg": 0
+            }
+          },
+          "QT": {
+            "myo_sense_psnr": {
+              "n": 12,
+              "mean": 0.3420526343021786,
+              "median": 0.22078058633373132,
+              "ci95": [
+                0.15175528118738424,
+                0.5540553798332553
+              ],
+              "wins_pos": 11,
+              "wins_neg": 1
+            },
+            "myo_hfen": {
+              "n": 12,
+              "mean": -0.0008777514121660219,
+              "median": 0.00011371663892038864,
+              "ci95": [
+                -0.004210974491659669,
+                0.0024098806875903454
+              ],
+              "wins_pos": 6,
+              "wins_neg": 6
+            },
+            "myo_dynamic_complex_psnr": {
+              "n": 12,
+              "mean": 0.2224731726330642,
+              "median": 0.19994185119630536,
+              "ci95": [
+                0.11611083120518625,
+                0.32316970484092244
+              ],
+              "wins_pos": 11,
+              "wins_neg": 1
+            },
+            "myo_xt_ssim": {
+              "n": 12,
+              "mean": 0.017543891335221117,
+              "median": 0.011055242818538646,
+              "ci95": [
+                0.008229280719824693,
+                0.031997513361072996
+              ],
+              "wins_pos": 12,
+              "wins_neg": 0
+            },
+            "myo_curve_nrmse": {
+              "n": 12,
+              "mean": -0.0025737730202165577,
+              "median": -0.002790400201418828,
+              "ci95": [
+                -0.006090173320393127,
+                0.0007959222228014516
+              ],
+              "wins_pos": 5,
+              "wins_neg": 7
+            },
+            "valK": {
+              "n": 12,
+              "mean": -0.03369113670156552,
+              "median": -0.01960054183917953,
+              "ci95": [
+                -0.06067450584348301,
+                -0.017636528194634214
+              ],
+              "wins_pos": 0,
+              "wins_neg": 12
+            },
+            "sense_psnr_roi": {
+              "n": 12,
+              "mean": 0.03606348274872347,
+              "median": 0.11625646032097059,
+              "ci95": [
+                -0.2385048205960291,
+                0.3369385504817677
+              ],
+              "wins_pos": 7,
+              "wins_neg": 5
+            }
+          },
+          "F36": {
+            "myo_sense_psnr": {
+              "n": 12,
+              "mean": 0.9010426411213492,
+              "median": 1.0093089124583834,
+              "ci95": [
+                0.624692174869878,
+                1.1611848638003832
+              ],
+              "wins_pos": 12,
+              "wins_neg": 0
+            },
+            "myo_hfen": {
+              "n": 12,
+              "mean": -0.024356109154828928,
+              "median": -0.02832313809949527,
+              "ci95": [
+                -0.03313328444710485,
+                -0.014330590741522797
+              ],
+              "wins_pos": 1,
+              "wins_neg": 11
+            },
+            "myo_dynamic_complex_psnr": {
+              "n": 12,
+              "mean": 0.9712990190251922,
+              "median": 0.9572253606280654,
+              "ci95": [
+                0.6619162927928076,
+                1.2579500284862906
+              ],
+              "wins_pos": 12,
+              "wins_neg": 0
+            },
+            "myo_xt_ssim": {
+              "n": 12,
+              "mean": 0.020117258272370986,
+              "median": 0.02085231467453419,
+              "ci95": [
+                0.014479651683346148,
+                0.025249325217181758
+              ],
+              "wins_pos": 11,
+              "wins_neg": 1
+            },
+            "myo_curve_nrmse": {
+              "n": 12,
+              "mean": -0.008855622377066913,
+              "median": -0.006848743054328907,
+              "ci95": [
+                -0.01647829531371683,
+                -0.001247636193238505
+              ],
+              "wins_pos": 2,
+              "wins_neg": 10
+            },
+            "valK": {
+              "n": 12,
+              "mean": -0.1011530286533462,
+              "median": -0.09931982168985007,
+              "ci95": [
+                -0.12572787359430004,
+                -0.07695655202466432
+              ],
+              "wins_pos": 0,
+              "wins_neg": 12
+            },
+            "sense_psnr_roi": {
+              "n": 12,
+              "mean": 1.5456775280066866,
+              "median": 1.5135863939640721,
+              "ci95": [
+                1.2272079091693684,
+                1.85719747934672
+              ],
+              "wins_pos": 12,
+              "wins_neg": 0
+            }
+          },
+          "H_space_only": {
+            "myo_sense_psnr": {
+              "n": 12,
+              "mean": 1.5314249206941601,
+              "median": 1.313006518303835,
+              "ci95": [
+                0.9419165982151251,
+                2.127125281665155
+              ],
+              "wins_pos": 12,
+              "wins_neg": 0
+            },
+            "myo_hfen": {
+              "n": 12,
+              "mean": -0.04614080422346408,
+              "median": -0.03758463239638314,
+              "ci95": [
+                -0.0700249886113688,
+                -0.024452412370906666
+              ],
+              "wins_pos": 1,
+              "wins_neg": 11
+            },
+            "myo_dynamic_complex_psnr": {
+              "n": 12,
+              "mean": 1.4829281786091608,
+              "median": 1.5361170053335496,
+              "ci95": [
+                0.9088849340612143,
+                2.079086210895881
+              ],
+              "wins_pos": 12,
+              "wins_neg": 0
+            },
+            "myo_xt_ssim": {
+              "n": 12,
+              "mean": 0.016551989932105816,
+              "median": 0.009484380402117298,
+              "ci95": [
+                0.006851058988540475,
+                0.027238598072545826
+              ],
+              "wins_pos": 10,
+              "wins_neg": 2
+            },
+            "myo_curve_nrmse": {
+              "n": 12,
+              "mean": -0.019598920171069196,
+              "median": -0.014742781011488876,
+              "ci95": [
+                -0.029132708525828097,
+                -0.011122641885451513
+              ],
+              "wins_pos": 1,
+              "wins_neg": 11
+            },
+            "valK": {
+              "n": 12,
+              "mean": -0.029478258476053915,
+              "median": -0.025400097343754646,
+              "ci95": [
+                -0.041233654167345965,
+                -0.01828676110702499
+              ],
+              "wins_pos": 1,
+              "wins_neg": 11
+            },
+            "sense_psnr_roi": {
+              "n": 12,
+              "mean": 2.150827695376477,
+              "median": 1.3513188250048955,
+              "ci95": [
+                1.2440950425470585,
+                3.1800965670662467
+              ],
+              "wins_pos": 12,
+              "wins_neg": 0
+            }
+          },
+          "H_time_only": {
+            "myo_sense_psnr": {
+              "n": 12,
+              "mean": 1.2816740833434925,
+              "median": 1.2592738367285499,
+              "ci95": [
+                1.0597688874145808,
+                1.488877256439334
+              ],
+              "wins_pos": 12,
+              "wins_neg": 0
+            },
+            "myo_hfen": {
+              "n": 12,
+              "mean": -0.023207067641182355,
+              "median": -0.023910044470627445,
+              "ci95": [
+                -0.03219829560667198,
+                -0.014263315605684869
+              ],
+              "wins_pos": 1,
+              "wins_neg": 11
+            },
+            "myo_dynamic_complex_psnr": {
+              "n": 12,
+              "mean": 1.4002361871132845,
+              "median": 1.323553425978302,
+              "ci95": [
+                1.1510772183404023,
+                1.6526963581479759
+              ],
+              "wins_pos": 12,
+              "wins_neg": 0
+            },
+            "myo_xt_ssim": {
+              "n": 12,
+              "mean": 0.03681214959926395,
+              "median": 0.02751022080005916,
+              "ci95": [
+                0.022588095620280718,
+                0.056991236311673306
+              ],
+              "wins_pos": 12,
+              "wins_neg": 0
+            },
+            "myo_curve_nrmse": {
+              "n": 12,
+              "mean": -0.013902527637142429,
+              "median": -0.012726946705074887,
+              "ci95": [
+                -0.0185621083255628,
+                -0.00982127499867502
+              ],
+              "wins_pos": 0,
+              "wins_neg": 12
+            },
+            "valK": {
+              "n": 12,
+              "mean": -0.06107885760823054,
+              "median": -0.04729062675129159,
+              "ci95": [
+                -0.08352098879840693,
+                -0.04444662705010036
+              ],
+              "wins_pos": 0,
+              "wins_neg": 12
+            },
+            "sense_psnr_roi": {
+              "n": 12,
+              "mean": 1.115791165005753,
+              "median": 1.119026886050566,
+              "ci95": [
+                0.9296457851038629,
+                1.297786293823365
+              ],
+              "wins_pos": 12,
+              "wins_neg": 0
+            }
+          }
+        },
+        "comparative_H_minus_PromptMR_plus_rss": {
+          "heart_roi_rss_psnr": {
+            "n": 12,
+            "mean": 3.173372927856543,
+            "median": 2.5186346843105696,
+            "ci95": [
+              2.1931925128173155,
+              4.193107984072039
+            ],
+            "wins_pos": 12,
+            "wins_neg": 0
+          },
+          "myo_rss_psnr": {
+            "n": 12,
+            "mean": 2.0915598826648947,
+            "median": 1.1799471719252637,
+            "ci95": [
+              0.7721360185775717,
+              3.4627645240264306
+            ],
+            "wins_pos": 9,
+            "wins_neg": 3
+          },
+          "myo_rss_hfen": {
+            "n": 12,
+            "mean": -0.04646832989139529,
+            "median": -0.012844850827083601,
+            "ci95": [
+              -0.10891592195479384,
+              0.0025102683380483198
+            ],
+            "wins_pos": 3,
+            "wins_neg": 9
+          }
+        },
+        "mechanistic_summary": {
+          "mean_myo_energy_ratio_d_over_h": 1.3899930520774564,
+          "mean_gt_myo_low_k_frac": 0.8816178728516951,
+          "mean_low_k1_3_mse_ratio_H_over_D": 0.7405396083184779,
+          "mean_high_k4plus_mse_ratio_H_over_D": 0.8937435027508466,
+          "max_parseval_rel_err": 1.2662512706331364e-07
+        },
+        "spearman_gain_vs_low_k": {
+          "rho": 0.43356643356643365,
+          "pvalue": 0.1591057694121953
+        },
+        "status": "secondary_only"
+      }
+    }
+  }
+}

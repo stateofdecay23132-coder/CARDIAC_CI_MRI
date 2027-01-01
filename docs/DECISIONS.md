@@ -339,3 +339,11 @@ The additional analyses use all 15 records for general ROI metrics and only the 
 2027-01-01 | AI-assisted derivation, R27
 
 The [technical note](research/A3_AC_PENALTY.md) gives an exact signed decomposition on the common F36 pilot and a sufficient condition for a positive D minus H AC energy gap. A positive real 4×4×4 counterexample reverses the ordering under the production Gaussian. The A3 ratios remain empirical diagnostics. Neither the sign of the pilot energy gap nor its Jensen term establishes a reconstruction benefit. The proof and numerical tests are post hoc. Phase 3H, A2c and the A3 protocol stay frozen.
+
+## D-038. Close A3 with all 15 records at both accelerations
+
+2027-01-01 | AI-assisted reproducibility and secondary analysis, R28
+
+The [extension](research/a3_12x_extension.json) contains the six new 12× score records, execution metadata and the final summaries. The [offline checker](research/check_a3_final.py) reassembles the exact export with R23, verifies its SHA-256, checks paired budgets and recreates all tables from individual scores. The original protocol, cohort, scores and solver stay frozen. No raw MRI, masks, participant metadata or weights are required by this check.
+
+The [final analysis](research/A3_OCMR_12X_RESULTS_RU.md) uses the same 12 records with valid masks for both accelerations and all 15 for general ROI metrics. The primary 8× result is inconclusive with six usable prescan records. The pooled analysis and all 12× comparisons are descriptive. We keep the high-error record in every applicable estimate and report the full leave-one-out range. At 12× the absolute automated FAC error was higher for H than for PromptMR+ on 10 of 12 records despite the positive mean myocardial RSS PSNR difference. We make no claim of clinical superiority. A future source requires a separate protocol and participant split.

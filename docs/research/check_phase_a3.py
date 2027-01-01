@@ -108,12 +108,15 @@ def band_rows(records):
     return out
 
 
-def build_tables(data: dict, cohort: dict) -> dict[str, list[str]]:
-    r8 = data["records"]["R8x_vista"]
-    s8 = ev.summarize(r8, 8)
+def build_tables(data: dict, cohort: dict, *, accel: int = 8) -> dict[str, list[str]]:
+    check(accel in (8, 12), "Unknown A3 acceleration")
+    records = data["records"][ev.R8 if accel == 8 else ev.R12]
+    summary = ev.summarize(records, accel)
     field_map = {r["file"]: r["field_t"] for r in cohort["records"]}
-    valid_names = [f for f in sorted(r8) if not r8[f].get("excluded") and r8[f].get("myo_valid")]
-    valid = [r8[f] for f in valid_names]
+    valid_names = [
+        f for f in sorted(records) if not records[f].get("excluded") and records[f].get("myo_valid")
+    ]
+    valid = [records[f] for f in valid_names]
 
     arms_rows = []
     for arm in ARMS_ORDER:
@@ -139,7 +142,7 @@ def build_tables(data: dict, cohort: dict) -> dict[str, list[str]]:
 
     paired_rows = []
     for comp in PAIRED_ORDER:
-        p = s8["paired_H_minus"][comp]
+        p = summary["paired_H_minus"][comp]
         ps = p["myo_sense_psnr"]
         hf = p["myo_hfen"]
         dc = p["myo_dynamic_complex_psnr"]
@@ -155,7 +158,7 @@ def build_tables(data: dict, cohort: dict) -> dict[str, list[str]]:
 
     rec_rows = []
     for fname in valid_names:
-        r = r8[fname]
+        r = records[fname]
         hd = r["scores"]["H"]["myo_sense_psnr"] - r["scores"]["D"]["myo_sense_psnr"]
         h_pm = r["scores"]["H"]["myo_rss_psnr"] - r["scores"]["PromptMR+"]["myo_rss_psnr"]
         md = r["mechanistic"]
@@ -205,9 +208,9 @@ def build_tables(data: dict, cohort: dict) -> dict[str, list[str]]:
         "paired": paired_rows,
         "strata": strata_rows,
         "records": rec_rows,
-        "all_roi": roi_rows(r8),
+        "all_roi": roi_rows(records),
         "shifts": shift_rows(data["records"]),
-        "bands": band_rows(r8),
+        "bands": band_rows(records),
     }
 
 
