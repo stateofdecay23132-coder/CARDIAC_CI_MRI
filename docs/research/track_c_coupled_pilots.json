@@ -1,0 +1,250 @@
+{
+  "passes_track_c_go": false,
+  "pilots": {
+    "fs_0009_1_5T.h5": {
+      "deltas_vs_H": {
+        "C_AC3": {
+          "complex_psnr": 0.020429619515830666,
+          "dynamic_complex_psnr": 0.022803534719137986,
+          "sense_hfen_roi": -0.0018469002485227148,
+          "sense_psnr_roi": 0.0472137299655202,
+          "sense_xt_ssim": 0.0017171955179982046,
+          "valK": -0.0007270137999749737
+        },
+        "C_AC3_s25": {
+          "complex_psnr": 0.07841381829981486,
+          "dynamic_complex_psnr": 0.08886278346115972,
+          "sense_hfen_roi": -0.0035967910444223705,
+          "sense_psnr_roi": 0.12218494407190406,
+          "sense_xt_ssim": 0.0022307017247205074,
+          "valK": -0.0003439174513674148
+        },
+        "C_AC_full_s25": {
+          "complex_psnr": 0.12468417443721336,
+          "dynamic_complex_psnr": 0.14205831928109802,
+          "sense_hfen_roi": -0.006091071859645081,
+          "sense_psnr_roi": 0.1933261454860471,
+          "sense_xt_ssim": 0.003473599492301971,
+          "valK": -0.00010934078928659385
+        },
+        "C_DC_AC3_s25": {
+          "complex_psnr": 0.09188378362990335,
+          "dynamic_complex_psnr": 0.10397348158464581,
+          "sense_hfen_roi": -0.004400076317791407,
+          "sense_psnr_roi": 0.14422049961857653,
+          "sense_xt_ssim": 0.0027230857566519218,
+          "valK": -0.0005026820159361733
+        }
+      },
+      "file": "fs_0009_1_5T.h5",
+      "info": {
+        "C_AC3": {
+          "block_size": 6,
+          "mean_coherence_ratio": 0.8760220916182906,
+          "residual": 6.497845606645569e-05,
+          "sec": 2.0452037999930326,
+          "steps": 28
+        },
+        "C_AC3_s25": {
+          "block_size": 6,
+          "mean_coherence_ratio": 0.740123536851671,
+          "residual": 5.9573649195954204e-05,
+          "sec": 2.104827799994382,
+          "steps": 28
+        },
+        "C_AC_full_s25": {
+          "block_size": 21,
+          "mean_coherence_ratio": 0.6893947389390733,
+          "residual": 6.0360340285114944e-05,
+          "sec": 4.882408399993437,
+          "steps": 28
+        },
+        "C_DC_AC3_s25": {
+          "block_size": 7,
+          "mean_coherence_ratio": 0.9418389002482097,
+          "residual": 5.906802471145056e-05,
+          "sec": 2.162065199998324,
+          "steps": 28
+        },
+        "H": {
+          "residual": 5.95717501710169e-05,
+          "sec": 1.5658829000021797,
+          "steps": 28
+        }
+      },
+      "passes_vs_H": {
+        "C_AC3": false,
+        "C_AC3_s25": false,
+        "C_AC_full_s25": false,
+        "C_DC_AC3_s25": false
+      },
+      "r_eff": 8.0,
+      "scores": {
+        "C_AC3": {
+          "complex_psnr": 35.16089605699615,
+          "dynamic_complex_psnr": 35.784513377364405,
+          "sense_hfen_roi": 0.16264506648397767,
+          "sense_psnr_roi": 37.396637848542845,
+          "sense_xt_ssim": 0.9347096343989615,
+          "valK": 0.5571234220326595
+        },
+        "C_AC3_s25": {
+          "complex_psnr": 35.218880255780135,
+          "dynamic_complex_psnr": 35.85057262610643,
+          "sense_hfen_roi": 0.160895175688078,
+          "sense_psnr_roi": 37.47160906264923,
+          "sense_xt_ssim": 0.9352231406056838,
+          "valK": 0.5575065183812671
+        },
+        "C_AC_full_s25": {
+          "complex_psnr": 35.265150611917534,
+          "dynamic_complex_psnr": 35.903768161926365,
+          "sense_hfen_roi": 0.1584008948728553,
+          "sense_psnr_roi": 37.54275026406337,
+          "sense_xt_ssim": 0.9364660383732653,
+          "valK": 0.5577410950433479
+        },
+        "C_DC_AC3_s25": {
+          "complex_psnr": 35.232350221110224,
+          "dynamic_complex_psnr": 35.86568332422991,
+          "sense_hfen_roi": 0.16009189041470898,
+          "sense_psnr_roi": 37.4936446181959,
+          "sense_xt_ssim": 0.9357155246376152,
+          "valK": 0.5573477538166983
+        },
+        "H": {
+          "complex_psnr": 35.14046643748032,
+          "dynamic_complex_psnr": 35.76170984264527,
+          "sense_hfen_roi": 0.16449196673250038,
+          "sense_psnr_roi": 37.349424118577325,
+          "sense_xt_ssim": 0.9329924388809633,
+          "valK": 0.5578504358326345
+        }
+      }
+    },
+    "fs_0151_0_55T.h5": {
+      "deltas_vs_H": {
+        "C_AC3": {
+          "complex_psnr": 0.03207465103649554,
+          "dynamic_complex_psnr": 0.04028636084040471,
+          "sense_hfen_roi": -0.00407205842036229,
+          "sense_psnr_roi": 0.06093054030262124,
+          "sense_xt_ssim": 0.0023052247092832934,
+          "valK": 0.0006821527566918117
+        },
+        "C_AC3_s25": {
+          "complex_psnr": 0.046274148628995704,
+          "dynamic_complex_psnr": 0.05796436104269986,
+          "sense_hfen_roi": -0.004282394155826097,
+          "sense_psnr_roi": 0.08116597585359386,
+          "sense_xt_ssim": 0.0026506929044298744,
+          "valK": 0.0001658624909431361
+        },
+        "C_AC_full_s25": {
+          "complex_psnr": 0.04810061137248667,
+          "dynamic_complex_psnr": 0.06722464168939268,
+          "sense_hfen_roi": -0.004443578355208505,
+          "sense_psnr_roi": 0.08296485738148363,
+          "sense_xt_ssim": 0.003520733134983023,
+          "valK": 0.0004236748339078722
+        },
+        "C_DC_AC3_s25": {
+          "complex_psnr": 0.04382300467541711,
+          "dynamic_complex_psnr": 0.06285396499131934,
+          "sense_hfen_roi": -0.004922081915016724,
+          "sense_psnr_roi": 0.08758456988489627,
+          "sense_xt_ssim": 0.002408896103657021,
+          "valK": 9.301477973233663e-05
+        }
+      },
+      "file": "fs_0151_0_55T.h5",
+      "info": {
+        "C_AC3": {
+          "block_size": 6,
+          "mean_coherence_ratio": 0.8804451869084284,
+          "residual": 2.811822560033761e-05,
+          "sec": 1.0602206999901682,
+          "steps": 28
+        },
+        "C_AC3_s25": {
+          "block_size": 6,
+          "mean_coherence_ratio": 0.7384071105565779,
+          "residual": 1.1675482710415963e-05,
+          "sec": 1.0127885999972932,
+          "steps": 28
+        },
+        "C_AC_full_s25": {
+          "block_size": 14,
+          "mean_coherence_ratio": 0.6966675733908629,
+          "residual": 1.226441963808611e-05,
+          "sec": 1.9353252999862889,
+          "steps": 28
+        },
+        "C_DC_AC3_s25": {
+          "block_size": 7,
+          "mean_coherence_ratio": 0.98213137113131,
+          "residual": 1.160261581389932e-05,
+          "sec": 1.1172380000061821,
+          "steps": 28
+        },
+        "H": {
+          "residual": 1.1245921086810995e-05,
+          "sec": 0.6877309999981662,
+          "steps": 28
+        }
+      },
+      "passes_vs_H": {
+        "C_AC3": false,
+        "C_AC3_s25": false,
+        "C_AC_full_s25": false,
+        "C_DC_AC3_s25": false
+      },
+      "r_eff": 8.0,
+      "scores": {
+        "C_AC3": {
+          "complex_psnr": 31.921742043299773,
+          "dynamic_complex_psnr": 33.142732346680376,
+          "sense_hfen_roi": 0.16035785291855234,
+          "sense_psnr_roi": 34.19525995102427,
+          "sense_xt_ssim": 0.9278061632273262,
+          "valK": 0.40925238480577114
+        },
+        "C_AC3_s25": {
+          "complex_psnr": 31.935941540892273,
+          "dynamic_complex_psnr": 33.16041034688267,
+          "sense_hfen_roi": 0.16014751718308853,
+          "sense_psnr_roi": 34.21549538657524,
+          "sense_xt_ssim": 0.9281516314224728,
+          "valK": 0.40873609454002247
+        },
+        "C_AC_full_s25": {
+          "complex_psnr": 31.937768003635764,
+          "dynamic_complex_psnr": 33.169670627529364,
+          "sense_hfen_roi": 0.15998633298370613,
+          "sense_psnr_roi": 34.21729426810313,
+          "sense_xt_ssim": 0.929021671653026,
+          "valK": 0.4089939068829872
+        },
+        "C_DC_AC3_s25": {
+          "complex_psnr": 31.933490396938694,
+          "dynamic_complex_psnr": 33.16529995083129,
+          "sense_hfen_roi": 0.1595078294238979,
+          "sense_psnr_roi": 34.221913980606544,
+          "sense_xt_ssim": 0.9279098346217,
+          "valK": 0.40866324682881167
+        },
+        "H": {
+          "complex_psnr": 31.889667392263277,
+          "dynamic_complex_psnr": 33.10244598583997,
+          "sense_hfen_roi": 0.16442991133891463,
+          "sense_psnr_roi": 34.13432941072165,
+          "sense_xt_ssim": 0.9255009385180429,
+          "valK": 0.40857023204907933
+        }
+      }
+    }
+  },
+  "protocol_sha256": "59ece68698c9abd41d3f17c3d1e1357f7af39f9f62fcc0c0428dce3d1afe308a",
+  "python": "3.14.7",
+  "torch": "2.15.0+cpu"
+}

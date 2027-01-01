@@ -359,3 +359,15 @@ For the same active edges and fixed pilot, the spatial AC trace difference H min
 R30 | AI-assisted | 2027-01-01
 
 The [screen](research/ORACLE_BALANCE_RU.md) was specified in e578c22. Both gains over the better control lie in the undecided interval. On 0009 the selected point worsened held-out k-space prediction and dynamic complex PSNR. Keep H and the A3 conclusions frozen. Do not transfer oracle parameters, interpret this finite search as a global bound, or use its reference-selected predictions as independent validation. No FAC was measured for these new images.
+
+## D-041. Stop Track E (iterative IRLS and Hutchinson Empirical Bayes) below +0.30 dB screen
+
+R31 | AI-assisted | 2027-01-01
+
+In [Track E](research/TRACK_E_EB_RESULTS_RU.md) (protocol [TRACK_E_EB_PROTOCOL_RU.md](research/TRACK_E_EB_PROTOCOL_RU.md)), naive 2-3 pass IRLS (`IRLS2`, `IRLS3`) degraded frozen `H` on both OCMR pilots (`-0.046/-0.116 dB` on `0151`, `-0.220/-0.369 dB` on `0009`) due to weight collapse. Adding Hutchinson posterior variance (`EB2`, `EB3`, verified against exact dense inverse on 2x2x4) completely eliminated IRLS collapse and improved all signal metrics simultaneously (`EB2`: `+0.104 / +0.080 dB`, `EB3`: `+0.137 / +0.119 dB`), but remained well below the pre-registered `+0.30 dB` screen at ~5x CPU cost. Track E is stopped; frozen Phase 3H stays unchanged.
+
+## D-042. Stop Track C (non-diagonal cross-harmonic Hermitian graph) below +0.30 dB screen
+
+R32 | AI-assisted | 2027-01-01
+
+In [Track C](research/TRACK_C_COUPLED_RESULTS_RU.md) (protocol [TRACK_C_COUPLED_PROTOCOL_RU.md](research/TRACK_C_COUPLED_PROTOCOL_RU.md)), the strictly Hermitian PSD, gauge-covariant coupled-harmonic prior $W_e = v D_n^{-1/2}(vI + \Sigma_e^{(\gamma)})^{-1}D_n^{-1/2}$ (verified to reduce identically to `H` at $\gamma=1$) confirmed strong inter-harmonic edge coherence (`0.88-0.98`) and improved SENSE PSNR, Dynamic Complex PSNR, HFEN, and x-t SSIM on 2/2 pilots (`C_AC_full_s25`: `+0.083 / +0.193 dB`, matching the 3-scalar oracle on `0009` without oracle tuning or dynamic degradation). Because all variants stayed below the `+0.30 dB` screen, Track C is stopped. Together with D-040 and D-041, local 4-neighbor quadratic graph refinement on a fixed `F36` pilot has reached its empirical ceiling (`+0.08..+0.19 dB`); meaningful gains require non-local or nonlinear models (`B1`). Frozen Phase 3H stays unchanged.
