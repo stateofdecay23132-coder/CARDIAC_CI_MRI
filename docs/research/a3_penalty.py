@@ -15,12 +15,12 @@ def decompose(pilot, smaps, variance, *, region=None, sigma=1.25):
     v = float(variance)
     if (
         p.ndim != 3
-        or p.shape[-1] < 2
+        or min(p.shape) < 2
         or s.ndim != 3
         or not s.shape[0]
         or s.shape[1:] != p.shape[:2]
     ):
-        raise ValueError("Expected [H,W,T>=2] and [C,H,W]")
+        raise ValueError("Expected [H,W,T] with H,W,T >= 2 and [C,H,W]")
     if not (
         v > 0
         and math.isfinite(v)
@@ -35,6 +35,7 @@ def decompose(pilot, smaps, variance, *, region=None, sigma=1.25):
         raise ValueError("Expected a fixed spatial support")
     z = np.fft.fft(p, axis=-1, norm="ortho")[..., 1:]
     d = h = j = r = m = c = 0.0
+    trace_d = trace_h = 0.0
     for axis in (0, 1):
         overlap = (s.conj() * np.roll(s, -1, axis=axis + 1)).sum(axis=0)
         u = overlap / np.maximum(abs(overlap), 1e-8)
@@ -45,6 +46,10 @@ def decompose(pilot, smaps, variance, *, region=None, sigma=1.25):
         pooled = gaussian_filter(x, (sigma, sigma, 0.0), mode="wrap")
         x, lcl = x[keep], pooled[keep]
         mean = lcl.mean(axis=-1, keepdims=True)
+        # Work on both endpoints of each selected edge. Each active incidence row
+        # has squared norm two. The mean D weight repeats once per AC mode.
+        trace_d += 2 * x.shape[-1] * np.sum(v / (3 * (v + mean)))
+        trace_h += 2 * np.sum(v / (3 * (v + lcl)))
         d += np.sum(x * v / (3 * (v + mean)))
         h += np.sum(x * v / (3 * (v + lcl)))
         # The weighted residual is unchanged if an edgewise constant times (v+L) is subtracted.
@@ -61,6 +66,8 @@ def decompose(pilot, smaps, variance, *, region=None, sigma=1.25):
             ("D", d),
             ("H", h),
             ("gap", d - h),
+            ("trace_D", trace_d),
+            ("trace_H", trace_h),
             ("J", j),
             ("R", r),
             ("M", m),
@@ -80,10 +87,14 @@ def example():
 
 
 if __name__ == "__main__":
+    p, s, v = example()
     for sigma in (0.0, 1.25):
-        result = decompose(*example(), sigma=sigma)
+        result = decompose(p, s, v, sigma=sigma)
         np.testing.assert_allclose(result["gap"], result["J"] + result["R"], atol=1e-12)
         np.testing.assert_allclose(result["gap"], result["covariance_sum"], atol=1e-12)
+        np.testing.assert_allclose(
+            result["trace_H"] - result["trace_D"], 2 * result["J"] / v, atol=1e-12
+        )
         print(
             f"sigma={sigma:g}",
             *(f"{k}={v:.8f}" for k, v in result.items()),

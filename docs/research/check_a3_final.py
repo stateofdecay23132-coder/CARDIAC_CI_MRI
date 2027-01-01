@@ -204,6 +204,20 @@ def geometry_rows(records):
     return out
 
 
+def trace_rows(records):
+    """Published pilot ratios only. The real per-record matrix traces are unavailable."""
+    out = []
+    for rec in records.values():
+        g = ev.rows(rec)
+        ratios = np.array([r["mechanistic"]["myo_energy_ratio_d_over_h"] for r in g])
+        ev.check(np.isfinite(ratios).all() and (ratios > 1).all(), "Pilot ratio claim failed")
+        x = 1 / ratios
+        out.append(
+            f"| {g[0]['accel']}× | {len(g)} | {x.min():.5f} | {x.mean():.5f} | {x.max():.5f} |"
+        )
+    return out
+
+
 def tables(data, cohort):
     records = data["records"]
     result = audit.build_tables(data, cohort, accel=12)
@@ -228,12 +242,15 @@ def main():
     args = parser.parse_args()
     data, cohort = load()
     blocks = tables(data, cohort)
+    trace = {"trace": trace_rows(data["records"])}
     if args.print_tables:
-        for key, lines in blocks.items():
+        for key, lines in (blocks | trace).items():
             print(f"<!-- A3 {key} -->")
             print(*lines, sep="\n")
         return
     verify_report(REPORT.read_text(encoding="utf-8"), blocks)
+    verify_report((HERE / "A3_AC_PENALTY.md").read_text(encoding="utf-8"), trace)
+    print("R29: reciprocal pilot ratios verified for both accelerations.")
     print(f"R28: {len(blocks)} tables and {sum(map(len, blocks.values()))} rows verified.")
 
 

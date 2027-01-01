@@ -1,8 +1,8 @@
 # A3 technical note · When does the DC/AC control penalize the pilot more?
 
-R27 · Post hoc derivation · AI-assisted · 1 January 2027
+R27 / R29 · Post hoc derivation · AI-assisted · 1 January 2027
 
-The global ordering of the two **spatial AC penalties** can reverse under the smoothing used in Phase 3H. The following identity isolates the term that Jensen's inequality leaves out. It evaluates both quadratic forms at one common pilot. It says nothing by itself about the ordering of reconstruction errors after the solve.
+The global ordering of the two **spatial AC penalties** on a given pilot can reverse under the smoothing used in Phase 3H. The [trace difference](#trace-ordering-and-directional-selectivity) has a fixed sign. The following identity isolates the term that Jensen's inequality leaves out. It evaluates both quadratic forms at one common pilot. It says nothing by itself about the ordering of reconstruction errors after the solve.
 
 [H implementation](../../src/inr4d/recon/harmonic_sense.py) · [D implementation](../../scripts/audit_harmonic_dcac_budget.py) · [Numerical checks](a3_penalty.py) · [Regression tests](../../tests/test_a3_penalty.py)
 
@@ -91,3 +91,60 @@ The interval above gives $E_D-E_H<-0.2839$. The test encloses each exponential u
 This is a counterexample for the implemented penalty maps on a valid pilot input. It does not establish how frequently such inputs occur after GD-FISTA. In the exploratory [A3 analysis](A3_OCMR_HELD_OUT_RESULTS_RU.md), the observed ratios exceeded one in all 12 valid records at 8×. That empirical observation remains intact. R23 stores the aggregate ratio without the arrays required to separate $J$ and $R$ retrospectively.
 
 Reproduce the example with `python docs/research/a3_penalty.py`. Run `PYTHONPATH=src:. python -m pytest -q tests/test_a3_penalty.py` to compare the identity against both code paths, including odd and even periods, local coil phases, incomplete spatial support and the global sign reversal.
+
+## Trace ordering and directional selectivity
+
+R29 · Post hoc analysis · The statement below concerns the spatial AC matrices with the weights fixed. It holds for a common edge set, including the A3 convention of retaining both endpoints of every selected edge. Both grid dimensions are at least two.
+
+Let $B_{ek}$ denote the row mapping an arbitrary AC coefficient field $w$ to $w_{ik}-u_e w_{jk}$. On active edges $\lVert B_{ek}\rVert_2^2=2$. Define $Q_D$ and $Q_H$ by summing $B_{ek}^* B_{ek}$ with weights $f(m_e)/3$ and $f(L_{ek})/3$, respectively. Thus $E_a=z^*Q_a z$ on the AC part of the pilot.
+
+**Proposition.** In exact arithmetic,
+
+$$
+\operatorname{tr}(Q_H-Q_D)=\frac{2J}{v}\ge 0.
+$$
+
+Equality holds precisely when the pooled powers are constant across AC bins on every selected active edge. If the pilot has $E_D>E_H$, then $Q_H-Q_D$ has both positive and negative eigenvalues.
+
+**Proof.** The trace difference is $2\sum_{e,k}[f(L_{ek})-f(m_e)]/3$. For each edge the linear term about $m_e$ sums to zero. The exact remaining term is
+
+$$
+f(L)-f(m)-f'(m)(L-m)=
+\frac{v(L-m)^2}{(v+m)^2(v+L)}.
+$$
+
+Summing gives the trace identity above. The equality condition follows term by term. If $E_D>E_H$, the pilot gives a strictly negative quadratic form for $Q_H-Q_D$, so at least one eigenvalue is negative. The nonnegative trace then requires at least one positive eigenvalue. This argument is unaffected by spatial pooling. It makes no assumption about simultaneous diagonalization.
+
+**Interpretation.** For an independent isotropic probe $w$ with $\mathbb E[ww^*]=I$ conditional on the frozen matrices, the expected difference of penalties H minus D equals the trace difference. The realized pilot can have the opposite sign. Where this occurs, reducing all D weights by a common factor cannot reproduce H. If both traces and $E_D$ are positive,
+
+$$
+\frac{E_H/\operatorname{tr}(Q_H)}{E_D/\operatorname{tr}(Q_D)}
+\le \frac{E_H}{E_D}.
+$$
+
+The comparison concerns how the two graphs distribute their penalty across directions. The trace does not measure the effective degrees of freedom of the inverse problem. The actual post-pilot errors are correlated with the fitted weights.
+
+### Two-by-two example
+
+On a $2\times2$ periodic grid with one unit coil, $v=1$ and four phases, set $z_0=4$, $z_2=0$, and $z_1=z_3=(-1)^i\sqrt{3}/2$ for row $i=0,1$. The inverse DFT is real and positive. All vertical edges have AC powers $(3,0,3)$. Spatial pooling preserves them. The vertical D weights are $1/9$ in all bins and the H weights are $(1/12,1/3,1/12)$. Horizontal weights coincide. We obtain
+
+$$
+E_D=8/3,\quad E_H=2,\quad
+\operatorname{tr}(Q_H-Q_D)=4/3,\quad
+\lambda_{\min}(Q_H-Q_D)=-1/9,\quad
+\lambda_{\max}(Q_H-Q_D)=8/9.
+$$
+
+Each vertical two-node Laplacian has a nonzero eigenvalue equal to four times its forward weight because both periodic forward edges occur. The test assembles all columns from the implemented D and H operators. The shared temporal term cancels. The four-by-four example above gives $E_D<E_H$ while still satisfying the same trace inequality.
+
+### What can be checked in A3
+
+Each valid record has a reported $r=E_D/\max(E_H,10^{-20})>1$ at both accelerations. The table shows $1/r$ computed separately per record and then aggregated. These ratios are upper bounds for the corresponding trace-normalized pilot ratio under the exact model. In particular, $1/\operatorname{mean}(r)$ is a different statistic.
+
+<!-- A3 trace -->
+| Acceleration | Valid records | Minimum reciprocal | Mean reciprocal | Maximum reciprocal |
+|---|---:|---:|---:|---:|
+| 8× | 12 | 0.68356 | 0.77256 | 0.90967 |
+| 12× | 12 | 0.62770 | 0.72760 | 0.90361 |
+
+The [checker](check_a3_final.py) reads these numerical ratios from the archived diagnostics. R23 and R24 do not store both graph matrices. The trace and eigenvalues for each real scan have therefore not been remeasured. The exact implication assumes common maps, edge support and arithmetic as above. Separate complex64 and complex128 computations may differ near the overlap cutoff. The proof applies to the selected spatial graph. It gives no PSNR guarantee for PCG or clinical prediction.

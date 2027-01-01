@@ -59,6 +59,10 @@ def test_budget_and_reproducible_tables(checked):
     blocks = final.tables(data, cohort)
     report = final.REPORT.read_text(encoding="utf-8")
     final.verify_report(report, blocks)
+    final.verify_report(
+        (final.HERE / "A3_AC_PENALTY.md").read_text(encoding="utf-8"),
+        {"trace": final.trace_rows(data["records"])},
+    )
     with pytest.raises(ValueError, match="Stale paired"):
         final.verify_report(report.replace(blocks["paired"][0], "| edited |"), blocks)
     with pytest.raises(ValueError, match="duplicate"):
